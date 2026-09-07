@@ -1,7 +1,7 @@
 //! Shared helpers for the PyO3 layer (dtype dispatch + tuple builders).
 
 use ndarray::{Array1, Array2, ArrayView3};
-use numpy::{IntoPyArray, PyArray3, PyArrayMethods};
+use numpy::{Element, IntoPyArray, PyArray3, PyArrayMethods};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -38,7 +38,7 @@ where
 
 /// Pack a `RejectOutput<T>` into the standard 6-tuple
 /// `(mask_rej, std, low, upp, nit, output_flags)`.
-pub(crate) fn reject_to_tuple<T: Float>(
+pub(crate) fn reject_to_tuple<T: Float + Element>(
     py: Python<'_>,
     out: RejectOutput<T>,
 ) -> Bound<'_, PyTuple> {
@@ -55,7 +55,7 @@ pub(crate) fn reject_to_tuple<T: Float>(
 ///
 /// Diagnostic scalars are length-1 arrays so Python can use the same scalar
 /// unwrapping path without allocating stack-shaped `(1, 1)` diagnostics.
-pub(crate) fn reject_1d_to_tuple<T: Float>(
+pub(crate) fn reject_1d_to_tuple<T: Float + Element>(
     py: Python<'_>,
     out: RejectOutput1d<T>,
 ) -> Bound<'_, PyTuple> {

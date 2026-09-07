@@ -1,7 +1,7 @@
-//! Pure-Rust kernel layer. No PyO3 here — only `ndarray`/`rayon`.
+//! Pure-Rust kernel layer, using `ndarray`, `rayon`, and `reducers`.
 //!
 //! This split makes the kernels callable from `cargo test` and from any future
-//! Rust consumer, and isolates the FFI surface in `crate::pyapi`.
+//! Rust consumer, and isolates the optional Python bindings in `crate::pyapi`.
 
 pub mod combine;
 pub mod mask;

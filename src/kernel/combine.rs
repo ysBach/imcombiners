@@ -5,7 +5,6 @@
 //! ndarray shape conversion, finite-only policy, and weighted output casting.
 
 use ndarray::{Array2, Array3, ArrayView3};
-use numpy::Element;
 use rayon::prelude::*;
 use reducers::axis;
 use reducers::reducers_1d::{
@@ -262,7 +261,7 @@ pub fn percentiles_axis0<T: Float>(arr: &ArrayView3<T>, qs: &[f64]) -> Array3<T>
 
 pub fn lmedian_axis0_ord<T>(arr: &ArrayView3<T>) -> Array2<T>
 where
-    T: Copy + Element + Number,
+    T: Copy + Number,
 {
     let (n, h, w, outer) = axis0_shape(arr);
     let data = contiguous_data(arr, "lmedian kernel");

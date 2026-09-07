@@ -80,7 +80,24 @@ For Rust crate use:
 
 ```toml
 [dependencies]
-imcombiners = "<version>"
+imcombiners = { version = "<version>", default-features = false }
+```
+
+The `kernel` module is available to Rust consumers without Python or NumPy.
+The library crate is named `_core`; for example,
+`use _core::kernel::combine::{combine_axis0, CombineKind};`.
+Stack-combination kernels expect contiguous C-order arrays shaped `(N, H, W)`.
+
+The default `python` Cargo feature enables the Python bindings. The
+`extension-module` feature also enables `python` and is selected automatically
+by the existing Maturin configuration, so Python installation commands are unchanged.
+
+To build, test, and inspect the Rust-only dependency graph:
+
+```bash
+cargo build --locked --no-default-features
+cargo test --locked --no-default-features
+cargo tree --locked --no-default-features --target all
 ```
 
 

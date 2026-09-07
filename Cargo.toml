@@ -17,6 +17,7 @@ include = [
     "/LICENSE",
     "/README.md",
     "/src/**/*.rs",
+    "/tests/*.rs",
 ]
 
 [lib]
@@ -24,11 +25,13 @@ name = "_core"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-extension-module = ["pyo3/extension-module"]
+default = ["python"]
+python = ["dep:pyo3", "dep:numpy"]
+extension-module = ["python", "pyo3/extension-module"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["abi3-py310"] }
-numpy = "0.29"
+pyo3 = { version = "0.29", features = ["abi3-py310"], optional = true }
+numpy = { version = "0.29", optional = true }
 ndarray = { version = "0.17", features = ["rayon"] }
 rayon = "1.10"
 reducers = { version = "0.3.2", default-features = false }

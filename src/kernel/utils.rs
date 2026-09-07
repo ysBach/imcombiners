@@ -1,8 +1,7 @@
 //! Shared helpers: a tiny `Float` trait so combine/reject kernels can be generic
 //! over `f32` / `f64` without pulling in `num_traits`.
 
-use numpy::Element;
-pub trait Float: Copy + PartialOrd + Element + Send + Sync + 'static {
+pub trait Float: Copy + PartialOrd + Send + Sync + 'static {
     fn nan() -> Self;
     fn is_finite(self) -> bool;
     fn is_nan(self) -> bool;

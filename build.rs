@@ -57,6 +57,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=Cargo.lock");
+    // Only the Python bindings expose this provenance. A Rust-only build must
+    // not query Cargo's default feature graph, which includes Python bindings.
+    if env::var_os("CARGO_FEATURE_PYTHON").is_none() {
+        return;
+    }
     let (version, source) = reducers_provenance().unwrap_or_else(|error| {
         // Missing optional provenance must neither break a build nor be guessed.
         println!("cargo:warning=Rust reducers provenance unavailable: {error}");

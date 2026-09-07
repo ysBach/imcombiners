@@ -55,6 +55,21 @@ jobs:
           PY
       - name: Test Rust kernels
         run: cargo test --locked
+      - name: Build and test without Python bindings
+        run: |
+          cargo build --locked --no-default-features
+          cargo test --locked --no-default-features
+      - name: Check explicit extension-module feature
+        run: cargo check --locked --no-default-features --features extension-module
+      - name: Verify Rust-only dependency graph
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features --target all --prefix none > rust-only-dependencies.txt
+          cat rust-only-dependencies.txt
+          if grep -E '^(numpy|pyo3(-[^ ]+)?) v' rust-only-dependencies.txt; then
+            echo "Rust-only build unexpectedly depends on NumPy or PyO3" >&2
+            exit 1
+          fi
       - name: Verify crate packaging
         run: cargo publish --dry-run --locked
 
