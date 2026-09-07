@@ -31,6 +31,8 @@ where growth added at least one rejected sample.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import numpy.typing as npt
 import reducers as rd
@@ -170,7 +172,7 @@ _STACK_FUNCS = {
 
 def _stack(
     arr: np.ndarray,
-    fun,
+    fun: Callable[..., np.ndarray],
     *,
     validate: bool = True,
     ignore_inf: bool = True,
@@ -178,29 +180,6 @@ def _stack(
 ) -> np.ndarray:
     """Return a finite-only axis-0 stack reduction using a `reducers` function."""
     trailing = arr.shape[1:]
-    dtype = np.asarray(arr).dtype
-
-    if fun is rd.lmedian:
-        if validate:
-            arr = validate_lmedian_stack(arr)
-        return _core.lmedian(arr).reshape(trailing)
-
-    if dtype in (np.dtype(np.float32), np.dtype(np.float64)):
-        if fun is rd.nanmedian:
-            # Keep median/lmedian stack reductions on the Rust adapter path:
-            # current reducers axis median can be slower than imc's former
-            # image-stack loop for shallow stacks, so the fix belongs in
-            # reducers::axis rather than in Python dispatch fan-out here.
-            if validate:
-                arr = validate_stack(arr)
-            return _core.median(arr).reshape(trailing)
-        if fun is rd.nanvar:
-            if validate:
-                arr = validate_stack(arr)
-            return _core.variance(arr, ddof=int(kwargs.get("ddof", 0))).reshape(
-                trailing
-            )
-
     if validate:
         arr = validate_lmedian_stack(arr)
         validate = False
@@ -220,14 +199,9 @@ def _variance_stack(
     return_mean: bool = False,
     validate: bool = True,
 ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
-    """Return NaN-aware variance along the stack axis for imc internals."""
+    """Return finite-only stack variance and, optionally, its paired mean."""
     if return_mean:
         trailing = arr.shape[1:]
-        if np.asarray(arr).dtype in (np.dtype(np.float32), np.dtype(np.float64)):
-            if validate:
-                arr = validate_stack(arr)
-            var, mean = _core.variance(arr, ddof=int(ddof), return_mean=True)
-            return var.reshape(trailing), mean.reshape(trailing)
         if validate:
             arr = validate_lmedian_stack(arr)
             validate = False
@@ -241,50 +215,6 @@ def _variance_stack(
         )
         return var.reshape(trailing), mean.reshape(trailing)
     return _stack(arr, rd.nanvar, ddof=int(ddof), validate=validate)
-
-
-def _prepare_percentile_q(q: object) -> tuple[np.ndarray, bool]:
-    """Validate scalar or 1-D percentile positions."""
-    q_arr = np.asarray(q, dtype=np.float64)
-    scalar = q_arr.ndim == 0
-    if scalar:
-        q_arr = q_arr.reshape(1)
-    elif q_arr.ndim != 1:
-        raise ValueError(f"q must be a scalar or 1-D; got shape {q_arr.shape}")
-    if np.any(~np.isfinite(q_arr)) or np.any((q_arr < 0.0) | (q_arr > 100.0)):
-        raise ValueError("q must be in [0, 100]")
-    return np.ascontiguousarray(q_arr), scalar
-
-
-def _percentiles_stack(
-    arr: np.ndarray,
-    q: object,
-    *,
-    validate: bool = True,
-) -> np.ndarray:
-    """Return NaN-aware percentiles along the stack axis for imc internals."""
-    trailing = arr.shape[1:]
-    q_arr, scalar = _prepare_percentile_q(q)
-    if np.asarray(arr).dtype in (np.dtype(np.float32), np.dtype(np.float64)):
-        if validate:
-            arr = validate_stack(arr)
-        result = _core.percentiles(arr, q_arr)
-        if scalar:
-            return result[..., 0].reshape(trailing)
-        return np.moveaxis(result, -1, 0).reshape((q_arr.size, *trailing))
-    if validate:
-        arr = validate_lmedian_stack(arr)
-        validate = False
-    result = rd.nanpercentile(
-        arr,
-        q_arr,
-        axis=0,
-        ignore_inf=True,
-        validate=validate,
-    )
-    if scalar:
-        return result[0].reshape(trailing)
-    return result.reshape((q_arr.size, *trailing))
 
 
 def nanaverage(

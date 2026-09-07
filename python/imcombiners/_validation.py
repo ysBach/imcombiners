@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+import reducers as rd
 
 from ._typing import PlaneVectorLike
 
@@ -16,14 +17,14 @@ _PROMOTE_TO_FLOAT32_DTYPES = (np.uint8, np.uint16, np.int16)
 _PROMOTE_TO_FLOAT64_DTYPES = (np.int32,)
 _INTEGER_DTYPES = (np.uint8, np.uint16, np.int16, np.int32)
 _PLANE_STATISTICS = {
-    "mean": np.nanmean,
-    "average": np.nanmean,
-    "avg": np.nanmean,
-    "median": np.nanmedian,
-    "med": np.nanmedian,
-    "sum": np.nansum,
-    "min": np.nanmin,
-    "max": np.nanmax,
+    "mean": rd.nanmean,
+    "average": rd.nanmean,
+    "avg": rd.nanmean,
+    "median": rd.nanmedian,
+    "med": rd.nanmedian,
+    "sum": rd.nansum,
+    "min": rd.nanmin,
+    "max": rd.nanmax,
 }
 
 # Sigma-clipped variants: sigma=3, maxiters=5, cenfunc=median by default.
@@ -42,26 +43,6 @@ def _zero_scale_broadcast_shape(size: int, ndim: int) -> tuple[int, ...]:
     return (size,) + (1,) * max(ndim - 1, 0)
 
 
-def _sigma_pair(sigma: float | tuple[float, float]) -> tuple[float, float]:
-    """Return lower/upper sigma thresholds."""
-    if isinstance(sigma, (int, float)):
-        return float(sigma), float(sigma)
-    return float(sigma[0]), float(sigma[1])
-
-
-def _center(values: NDArray, method: str) -> float:
-    """Return a center value for sigma-clipped plane statistics."""
-    key = method.lower()
-    if key in ("median", "med"):
-        return float(np.median(values))
-    if key in ("lmedian", "lmed", "lower_median", "lower-median", "lower median"):
-        sorted_values = np.sort(values)
-        return float(sorted_values[(sorted_values.size - 1) // 2])
-    if key in ("mean", "average", "avg"):
-        return float(np.mean(values))
-    raise ValueError(f"unknown sigma-clipped center: {method!r}")
-
-
 def _sigclip_plane_stat(
     plane: NDArray,
     *,
@@ -74,8 +55,9 @@ def _sigclip_plane_stat(
 ) -> float:
     """Return sigma-clipped mean or median of a single image plane.
 
-    Clips iteratively using configurable sigma-clipping parameters. Returns
-    `NaN` if all values are clipped.
+    Uses the shared reducers engine through the 1-D rejection adapter. Samples
+    stay rejected across iterations; survivor rollback is disabled. Returns
+    `NaN` if no finite samples survive.
 
     Parameters
     ----------
@@ -94,7 +76,9 @@ def _sigclip_plane_stat(
     ddof : int, optional
         Delta degrees of freedom for the standard deviation.
     """
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
+    # Import at call time: kernels uses this module for input validation.
+    from .kernels import sigclip_combine_1d
+
     maxiters = int(maxiters)
     ddof = int(ddof)
     if maxiters < 0:
@@ -102,28 +86,21 @@ def _sigclip_plane_stat(
     if ddof < 0:
         raise ValueError("ddof must be >= 0")
     data = np.asarray(plane, dtype=np.float64).ravel()
-    mask = ~np.isfinite(data)
-    spread_center = cenfunc if clip_cen is None else clip_cen
-    for _ in range(maxiters):
-        good = data[~mask]
-        if good.size == 0:
-            break
-        cen = _center(good, cenfunc)
-        std_cen = _center(good, spread_center)
-        if good.size <= ddof:
-            break
-        std = np.sqrt(np.sum((good - std_cen) ** 2) / (good.size - ddof))
-        if std == 0.0:
-            break
-        new_mask = (data < cen - sigma_lower * std) | (data > cen + sigma_upper * std)
-        new_mask |= ~np.isfinite(data)
-        if np.array_equal(new_mask, mask):
-            break
-        mask = new_mask
-    survivors = data[~mask]
-    if survivors.size == 0:
+    if data.size == 0:
         return float("nan")
-    return float(np.mean(survivors) if stat == "mean" else np.median(survivors))
+    return float(
+        sigclip_combine_1d(
+            data,
+            combine=stat,
+            sigma=sigma,
+            maxiters=maxiters,
+            cenfunc=cenfunc,
+            clip_cen=clip_cen,
+            ddof=ddof,
+            nkeep=0,
+            revert_on_nkeep=False,
+        )
+    )
 
 
 def validate_stack(arr: NDArray) -> NDArray:
@@ -389,6 +366,10 @@ def resolve_zero_scale(
         `"median_sc"` / `"med_sc"`. These clip per-plane before computing
         the statistic, making the normalization robust to bright stars or
         cosmic rays. `sigclip_kwargs` can tune their clipping parameters.
+        Clipping uses `float64` values and the shared reducers engine without
+        survivor rollback. Rejections accumulate across iterations. Unlike the
+        former Python loop, zero spread does not stop clipping: the shared
+        squared-residual test still runs, subject to floating-point underflow.
     arr : ndarray, shape (N, *spatial)
         Workspace used for statistics and dtype normalization.
     nonzero : bool, optional
@@ -429,7 +410,7 @@ def resolve_zero_scale(
                 [_sigclip_plane_stat(plane, stat=stat, **kwargs) for plane in arr]
             )
         elif key in _PLANE_STATISTICS:
-            out = _PLANE_STATISTICS[key](arr, axis=tuple(range(1, arr.ndim)))
+            out = [_PLANE_STATISTICS[key](plane, ignore_inf=True) for plane in arr]
         else:
             allowed = ", ".join(sorted(_PLANE_STATISTICS) + sorted(_SIGCLIP_STATS))
             raise ValueError(

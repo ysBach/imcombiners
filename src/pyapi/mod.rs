@@ -10,12 +10,10 @@
 
 use pyo3::prelude::*;
 
-pub mod combine;
 pub mod reject;
 mod support;
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    combine::register(m)?;
     reject::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("__reducers_version__", env!("IMC_REDUCERS_VERSION"))?;

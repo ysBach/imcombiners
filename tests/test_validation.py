@@ -80,7 +80,7 @@ def test_kernel_validate_false_skips_python_stack_validation(monkeypatch):
     def fail_validation(_arr):
         raise AssertionError("validation should be skipped")
 
-    monkeypatch.setattr(kernels, "validate_stack", fail_validation)
+    monkeypatch.setattr(kernels, "validate_lmedian_stack", fail_validation)
 
     out = kernels.nanaverage(arr, weights, validate=False)
 
@@ -138,7 +138,10 @@ def test_sigclip_accepts_clip_cen():
     assert len(out) == 6
 
 
-def test_sigclip_plane_stat_accepts_lower_median_center():
+@pytest.mark.parametrize(
+    "center", ["lmedian", "lmed", "lower_median", "lower-median", "lower median"]
+)
+def test_sigclip_plane_stat_accepts_lower_median_center(center: str) -> None:
     arr = np.array([8.0, 10.0, 10.6, 40.0], dtype=np.float32)
 
     out = _sigclip_plane_stat(
@@ -146,11 +149,48 @@ def test_sigclip_plane_stat_accepts_lower_median_center():
         stat="mean",
         sigma=(10.0, 0.021),
         maxiters=1,
-        cenfunc="lmed",
-        clip_cen="lmed",
+        cenfunc=center,
+        clip_cen=center,
     )
 
     np.testing.assert_allclose(out, 9.0)
+
+
+@pytest.mark.parametrize(("ddof", "expected"), [(0, 0.5), (1, 4.0 / 3.0)])
+def test_sigclip_plane_stat_uses_requested_ddof(ddof: int, expected: float) -> None:
+    arr = np.array([0.0, 1.0, 3.0], dtype=np.float64)
+
+    out = _sigclip_plane_stat(
+        arr, stat="mean", sigma=(10.0, 1.4), maxiters=1, ddof=ddof
+    )
+
+    # Sample spread retains 3; population spread rejects it.
+    np.testing.assert_allclose(out, expected)
+
+
+@pytest.mark.parametrize("statistic", ["mean_sc", "med_sc"])
+def test_sigclip_normalization_keeps_rejections_across_iterations(
+    statistic: str,
+) -> None:
+    arr = np.array([0.0, 1.0, 3.0, 7.0, 8.0], dtype=np.float64).reshape(1, 1, 5)
+
+    out = resolve_zero_scale(
+        "zero",
+        statistic,
+        arr,
+        sigclip_kwargs={"sigma": (0.5, 1.5), "maxiters": 5},
+    )
+
+    # Survivors are [3, 7], then [7]; later bounds do not restore 8.
+    np.testing.assert_array_equal(out, [[[7.0]]])
+
+
+@pytest.mark.parametrize("statistic", ["mean_sc", "med_sc"])
+def test_sigclip_normalization_can_reject_every_sample(statistic: str) -> None:
+    arr = np.array([0.0, 2.0], dtype=np.float64).reshape(1, 1, 2)
+
+    with pytest.raises(ValueError, match="zero must be finite"):
+        resolve_zero_scale("zero", statistic, arr, sigclip_kwargs={"sigma": 0.0})
 
 
 def test_kernel_nanaverage_rejects_wrong_weight_length():
@@ -342,6 +382,93 @@ def test_resolve_zero_scale_handles_nd_spatial_axes():
     assert resolved.shape == (5, 1, 1, 1)
     expected = np.mean(arr, axis=(1, 2, 3)).reshape(5, 1, 1, 1)
     np.testing.assert_allclose(resolved, expected)
+
+
+@pytest.mark.parametrize(
+    ("statistic", "second_plane"),
+    [
+        ("mean", 4.0),
+        ("average", 4.0),
+        ("avg", 4.0),
+        ("median", 4.0),
+        ("med", 4.0),
+        ("sum", 8.0),
+        ("min", 3.0),
+        ("max", 5.0),
+        ("sigclip_mean", 4.0),
+        ("mean_sc", 4.0),
+        ("sigclip_median", 4.0),
+        ("median_sc", 4.0),
+        ("med_sc", 4.0),
+    ],
+)
+def test_normalization_statistics_use_only_finite_pixels(
+    statistic: str, second_plane: float
+) -> None:
+    arr = np.array(
+        [[[1.0, np.nan, np.inf, -np.inf]], [[3.0, 5.0, np.inf, np.nan]]],
+        dtype=np.float64,
+    )
+
+    out = resolve_zero_scale("zero", statistic, arr)
+
+    np.testing.assert_array_equal(out, [[[1.0]], [[second_plane]]])
+
+
+def test_mean_normalization_handles_infinity_in_pipeline() -> None:
+    arr = np.array([[[1.0, np.inf]], [[3.0, 5.0]]], dtype=np.float64)
+    outputs = (
+        ndcombine(arr, zero="mean", zero_to_0th=False),
+        Combiner(arr).zero_scale(zero="mean", zero_to_0th=False).combine("mean"),
+    )
+
+    for out in outputs:
+        np.testing.assert_array_equal(out, [[-0.5, 1.0]])
+
+
+@pytest.mark.parametrize(
+    "statistic", ["median", "med", "sigclip_median", "median_sc", "med_sc"]
+)
+def test_median_normalization_preserves_extreme_finite_values(statistic: str) -> None:
+    arr = np.array([[[1e308, 1e308]]], dtype=np.float64)
+
+    np.testing.assert_array_equal(
+        resolve_zero_scale("zero", statistic, arr), [[[1e308]]]
+    )
+
+
+@pytest.mark.parametrize(
+    "statistic", ["mean", "median", "min", "max", "mean_sc", "med_sc"]
+)
+@pytest.mark.parametrize(
+    "arr",
+    [
+        np.array([[[np.nan, np.inf, -np.inf]]], dtype=np.float64),
+        np.empty((2, 0, 3), dtype=np.float64),
+    ],
+    ids=["nonfinite", "empty-spatial"],
+)
+def test_normalization_rejects_undefined_plane_statistics(
+    statistic: str, arr: np.ndarray
+) -> None:
+    with pytest.raises(ValueError, match="zero must be finite"):
+        resolve_zero_scale("zero", statistic, arr)
+
+
+def test_empty_spatial_planes_resolve_to_zero_sums() -> None:
+    arr = np.empty((2, 0, 3), dtype=np.float64)
+
+    np.testing.assert_array_equal(
+        resolve_zero_scale("zero", "sum", arr), np.zeros((2, 1, 1))
+    )
+
+
+def test_all_excluded_sum_is_valid_zero_but_invalid_scale() -> None:
+    arr = np.array([[[np.nan, np.inf, -np.inf]]], dtype=np.float64)
+
+    np.testing.assert_array_equal(resolve_zero_scale("zero", "sum", arr), [[[0.0]]])
+    with pytest.raises(ValueError, match="scale must be finite and non-zero"):
+        resolve_zero_scale("scale", "sum", arr, nonzero=True)
 
 
 @pytest.mark.parametrize(

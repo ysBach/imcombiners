@@ -2,6 +2,30 @@
 
 All notable changes to `imcombiners`. This project follows [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+* Delegate shared reductions and sigma clipping to `reducers`. For example,
+  `ndcombine(..., reject="sigclip")` previously ran a local clipping loop; it
+  now calls the shared engine with the same public rollback defaults. Stack
+  traversal, selected means/extrema, and the Rust `Float` trait are shared too.
+* Normalization `zero="mean"` on `[1, inf]` previously failed; it now gives `1`.
+  `zero="median"` on `[1e308, 1e308]` previously overflowed and failed; it now
+  gives `1e308`. Plain statistics skip both NaN and infinities through reducers.
+* Sigma-clipped normalization now accumulates rejections. For `[0, 1, 3, 7, 8]`
+  with `sigma=(0.5, 1.5)`, `zero="sigclip_mean"` previously re-admitted `8` and
+  returned `8`; it now returns `7`. Zero spread now runs the shared residual
+  test instead of stopping early; floating-point underflow still applies.
+* Remove private `_core` reduction functions; replace `_core.combine(a, "mean")`
+  with `ndcombine(a, combine="mean")` or `reducers.nanmean(a, axis=0,
+  ignore_inf=True)`. Custom Rust element types now implement `reducers::Float`.
+  Rust stack adapters now reject Fortran-order views instead of misreading them.
+* Selected reductions now follow reducers' summation and tie conventions.
+  For `[1e16, 1, -1e16, 1, 1]`, CCD mean with `maxiters=0` changes from `0.4` to
+  `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`. Boundary
+  decisions and signed-zero diagnostics can change. Python requires reducers
+  `>=0.3.2`; the Rust lockfile now matches the sibling source. Shared clipping
+  requires that unpublished source until a reducers release includes its API.
+
 ## [0.1.2] — 2026-09-06
 
 ### Fixed
@@ -13,6 +37,7 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
   mask/growth semantics, and the limits of IRAF compatibility.
 
 ### Changed
+* Simplify rejection parallel dispatch without changing its crossover threshold.
 * Update Rust dependencies to PyO3 0.29, numpy 0.29, ndarray 0.17, and reducers
   0.3.2. Record compiled reducers provenance separately from Python metadata.
 * Publish Python wheels/source distributions and the Rust crate automatically

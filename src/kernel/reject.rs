@@ -6,8 +6,14 @@
 
 use ndarray::{Array2, Array3, ArrayView3};
 use rayon::prelude::*;
-use reducers::reducers_1d::{lmedian_valid_in_place, median_valid_in_place, var_mean_valid};
-use std::any::TypeId;
+use reducers::reducers_1d::{
+    lmedian_valid_in_place, mean_valid, median_valid_in_place, minmax_valid,
+};
+use reducers::sigma_clip::{
+    self as reducer_sigma_clip, CenFunc as ReducerCenFunc, ClipCenter as ReducerClipCenter,
+    OutputOptions as ReducerOutputOptions, Params as ReducerParams, Reduction as ReducerReduction,
+    StdFunc as ReducerStdFunc, Workspace as ReducerWorkspace,
+};
 use std::cmp::Ordering;
 
 use super::utils::Float;
@@ -16,84 +22,16 @@ const SAMPLE_RESTORED_NKEEP: u8 = 64;
 const SAMPLE_RESTORED_MAXREJ: u8 = 128;
 const DEFAULT_REJECT_PARALLEL_HW_THRESHOLD: usize = 10_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RejectKind {
-    LinearClip,
-    SigClip,
-    CcdClip,
-    MinMax,
-    PClip,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RejectDType {
-    F32,
-    F64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RejectOutputMode {
-    Diagnostics,
-    MaskOnly,
-    RestoredFlags,
-    FinalMean,
-    FinalMedian,
-}
-
+// Keep the existing rejection crossover; all rejection methods used the same
+// threshold regardless of dtype or requested outputs.
 #[inline]
-fn reject_dtype<T: Float>() -> RejectDType {
-    if TypeId::of::<T>() == TypeId::of::<f32>() {
-        RejectDType::F32
-    } else {
-        RejectDType::F64
-    }
-}
-
-#[inline]
-fn final_output_mode(kind: FinalCombineKind) -> RejectOutputMode {
-    match kind {
-        FinalCombineKind::Mean => RejectOutputMode::FinalMean,
-        FinalCombineKind::Median => RejectOutputMode::FinalMedian,
-    }
-}
-
-#[inline]
-fn should_parallel_reject(
-    kind: RejectKind,
-    hw: usize,
-    n: usize,
-    dtype: RejectDType,
-    output_mode: RejectOutputMode,
-) -> bool {
-    // Rejection kernels own their Rayon crossover policy because iterative
-    // clipping, rank-pair masks, diagnostics, and fused final combines do not
-    // have the same cost model as reducers' generic order-statistic kernels.
-    // This is the old imc conservative baseline; benchmark data should tune the
-    // match arms below by kind/dtype/output mode without making reducers carry
-    // imc-specific knobs.
-    let threshold = match (kind, dtype, output_mode) {
-        (RejectKind::LinearClip, _, _) => DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-        (RejectKind::SigClip, _, _) => DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-        (RejectKind::CcdClip, _, _) => DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-        (RejectKind::MinMax, _, _) => DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-        (RejectKind::PClip, _, _) => DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-    };
-    n > 0 && hw >= threshold
-}
-
-#[inline]
-fn should_parallel_reject_for<T: Float>(
-    kind: RejectKind,
-    hw: usize,
-    n: usize,
-    output_mode: RejectOutputMode,
-) -> bool {
-    should_parallel_reject(kind, hw, n, reject_dtype::<T>(), output_mode)
+fn should_parallel_reject(hw: usize, n: usize) -> bool {
+    n > 0 && hw >= DEFAULT_REJECT_PARALLEL_HW_THRESHOLD
 }
 
 #[inline]
 fn cmp_pair_t<T: Float>(a: &(T, usize), b: &(T, usize)) -> Ordering {
-    a.0.to_f64().total_cmp(&b.0.to_f64())
+    f64::total_cmp(&a.0.to_f64(), &b.0.to_f64())
 }
 
 #[inline]
@@ -265,7 +203,7 @@ struct LinearClipPixelResult<T: Float> {
 
 fn linear_center<T: Float>(vals: &[T], mask: &[bool], cenfunc: CenFunc, buf: &mut Vec<f64>) -> T {
     match cenfunc {
-        CenFunc::Mean => col_nanmean(vals, mask),
+        CenFunc::Mean => col_nanmean(vals, mask, buf),
         CenFunc::Median => col_nanmedian(vals, mask, buf),
         CenFunc::LowerMedian => col_nanlmedian(vals, mask, buf),
     }
@@ -435,12 +373,7 @@ pub fn linearclip<T: Float>(
         }
     };
 
-    let results: Vec<Px<T>> = if should_parallel_reject_for::<T>(
-        RejectKind::LinearClip,
-        hw,
-        n,
-        RejectOutputMode::Diagnostics,
-    ) {
+    let results: Vec<Px<T>> = if should_parallel_reject(hw, n) {
         (0..hw).into_par_iter().map(compute_pixel).collect()
     } else {
         (0..hw).map(compute_pixel).collect()
@@ -555,12 +488,7 @@ pub fn linearclip_restored_flags<T: Float>(
         }
     };
 
-    let results: Vec<Px> = if should_parallel_reject_for::<T>(
-        RejectKind::LinearClip,
-        hw,
-        n,
-        RejectOutputMode::RestoredFlags,
-    ) {
+    let results: Vec<Px> = if should_parallel_reject(hw, n) {
         (0..hw).into_par_iter().map(compute_pixel).collect()
     } else {
         (0..hw).map(compute_pixel).collect()
@@ -597,6 +525,7 @@ struct SigClipPixelScratch {
     mask: Vec<bool>,
     newly_masked: Vec<usize>,
     sorted: Vec<(f64, usize)>,
+    reducer_workspace: ReducerWorkspace,
 }
 
 impl SigClipPixelScratch {
@@ -605,6 +534,7 @@ impl SigClipPixelScratch {
             mask: Vec::new(),
             newly_masked: Vec::new(),
             sorted: Vec::new(),
+            reducer_workspace: ReducerWorkspace::new(),
         }
     }
 }
@@ -631,42 +561,18 @@ fn ccdclip_sample_sigma(p: &SigClipParams, center: f64, i: usize) -> f64 {
 // ---------- per-output-stack reductions reused here ----------
 // All helpers in this section assume the caller has already folded input
 // masks and non-finite values into `mask`.
+// imcombiners selects samples in input order; reducers owns arithmetic and ties.
 
-fn col_nanmean_var<T: Float>(
-    vals: &[T],
-    mask: &[bool],
-    ddof: usize,
-    buf: &mut Vec<f64>,
-) -> (T, f64) {
+#[inline]
+fn col_nanmean<T: Float>(vals: &[T], mask: &[bool], buf: &mut Vec<f64>) -> T {
     debug_assert_mask_covers_nonfinite(vals, mask);
-    // Rejection owns sample selection; reducers owns stable moment arithmetic.
-    // Reuse the caller's statistics scratch instead of allocating per iteration.
     buf.clear();
     for (i, &x) in vals.iter().enumerate() {
         if !mask[i] {
             buf.push(x.to_f64());
         }
     }
-    let (var, mean) = var_mean_valid(buf, ddof);
-    (T::from_f64(mean), var)
-}
-
-#[inline]
-fn col_nanmean<T: Float>(vals: &[T], mask: &[bool]) -> T {
-    debug_assert_mask_covers_nonfinite(vals, mask);
-    let mut s = 0.0_f64;
-    let mut n = 0usize;
-    for (i, &x) in vals.iter().enumerate() {
-        if !mask[i] {
-            s += x.to_f64();
-            n += 1;
-        }
-    }
-    if n == 0 {
-        T::nan()
-    } else {
-        T::from_f64(s / n as f64)
-    }
+    T::from_f64(mean_valid(buf))
 }
 
 #[inline]
@@ -702,90 +608,7 @@ fn col_nanlmedian<T: Float>(vals: &[T], mask: &[bool], buf: &mut Vec<f64>) -> T 
 }
 
 #[inline]
-fn col_nanvariance_about<T: Float>(vals: &[T], mask: &[bool], center: T, ddof: usize) -> f64 {
-    debug_assert_mask_covers_nonfinite(vals, mask);
-    if center.is_nan() {
-        return f64::NAN;
-    }
-    let center_f = center.to_f64();
-    let mut s = 0.0_f64;
-    let mut n = 0usize;
-    for (i, &x) in vals.iter().enumerate() {
-        if !mask[i] {
-            let d = x.to_f64() - center_f;
-            s += d * d;
-            n += 1;
-        }
-    }
-    if n <= ddof {
-        return f64::NAN;
-    }
-    s / (n - ddof) as f64
-}
-
-#[inline]
-fn col_nanmad_sigma_about<T: Float>(
-    vals: &[T],
-    mask: &[bool],
-    center: T,
-    _ddof: usize,
-    buf: &mut Vec<f64>,
-) -> T {
-    debug_assert_mask_covers_nonfinite(vals, mask);
-    if center.is_nan() {
-        return T::nan();
-    }
-    let center_f = center.to_f64();
-    buf.clear();
-    for (i, &x) in vals.iter().enumerate() {
-        if !mask[i] {
-            buf.push((x.to_f64() - center_f).abs());
-        }
-    }
-    if buf.is_empty() {
-        return T::nan();
-    }
-    T::from_f64(1.4826 * median_valid_in_place(buf))
-}
-
-#[inline]
-fn col_minmax<T: Float>(vals: &[T], mask: &[bool]) -> (T, T) {
-    debug_assert_mask_covers_nonfinite(vals, mask);
-    let mut lo = T::nan();
-    let mut up = T::nan();
-    for (i, &x) in vals.iter().enumerate() {
-        if !mask[i] {
-            if lo.is_nan() || x < lo {
-                lo = x;
-            }
-            if up.is_nan() || x > up {
-                up = x;
-            }
-        }
-    }
-    (lo, up)
-}
-
-#[inline]
-fn final_mean<T: Float>(vals: &[T], mask: &[bool]) -> T {
-    debug_assert_mask_covers_nonfinite(vals, mask);
-    let mut sum = 0.0_f64;
-    let mut count = 0usize;
-    for (i, &x) in vals.iter().enumerate() {
-        if !mask[i] {
-            sum += x.to_f64();
-            count += 1;
-        }
-    }
-    if count == 0 {
-        T::nan()
-    } else {
-        T::from_f64(sum / count as f64)
-    }
-}
-
-#[inline]
-fn final_median<T: Float>(vals: &[T], mask: &[bool], buf: &mut Vec<f64>) -> T {
+fn col_minmax<T: Float>(vals: &[T], mask: &[bool], buf: &mut Vec<f64>) -> (T, T) {
     debug_assert_mask_covers_nonfinite(vals, mask);
     buf.clear();
     for (i, &x) in vals.iter().enumerate() {
@@ -793,11 +616,8 @@ fn final_median<T: Float>(vals: &[T], mask: &[bool], buf: &mut Vec<f64>) -> T {
             buf.push(x.to_f64());
         }
     }
-    let n = buf.len();
-    if n == 0 {
-        return T::nan();
-    }
-    T::from_f64(median_valid_in_place(buf))
+    let (lo, upp) = minmax_valid(buf);
+    (T::from_f64(lo), T::from_f64(upp))
 }
 
 #[inline]
@@ -808,95 +628,161 @@ fn final_combine<T: Float>(
     buf: &mut Vec<f64>,
 ) -> T {
     match kind {
-        FinalCombineKind::Mean => final_mean(vals, mask),
-        FinalCombineKind::Median => final_median(vals, mask, buf),
+        FinalCombineKind::Mean => col_nanmean(vals, mask, buf),
+        FinalCombineKind::Median => col_nanmedian(vals, mask, buf),
     }
 }
 
 #[inline]
-fn final_combine_from_sorted_pairs_t<T: Float>(
-    pairs: &[(T, usize)],
+fn final_combine_from_sorted_pairs<T: Float, V: Float>(
+    pairs: &[(V, usize)],
     mask: &[bool],
     kind: FinalCombineKind,
     buf: &mut Vec<f64>,
 ) -> T {
-    match kind {
-        FinalCombineKind::Mean => {
-            let mut sum = 0.0_f64;
-            let mut count = 0usize;
-            for &(value, k) in pairs {
-                if !mask[k] {
-                    sum += value.to_f64();
-                    count += 1;
-                }
-            }
-            if count == 0 {
-                T::nan()
-            } else {
-                T::from_f64(sum / count as f64)
-            }
-        }
-        FinalCombineKind::Median => {
-            buf.clear();
-            for &(value, k) in pairs {
-                if !mask[k] {
-                    buf.push(value.to_f64());
-                }
-            }
-            if buf.is_empty() {
-                T::nan()
-            } else {
-                T::from_f64(median_valid_in_place(buf))
-            }
+    buf.clear();
+    for &(value, k) in pairs {
+        if !mask[k] {
+            buf.push(value.to_f64());
         }
     }
-}
-
-#[inline]
-fn final_combine_from_sorted_pairs_f64<T: Float>(
-    pairs: &[(f64, usize)],
-    mask: &[bool],
-    kind: FinalCombineKind,
-    buf: &mut Vec<f64>,
-) -> T {
-    match kind {
-        FinalCombineKind::Mean => {
-            let mut sum = 0.0_f64;
-            let mut count = 0usize;
-            for &(value, k) in pairs {
-                if !mask[k] {
-                    sum += value;
-                    count += 1;
-                }
-            }
-            if count == 0 {
-                T::nan()
-            } else {
-                T::from_f64(sum / count as f64)
-            }
-        }
-        FinalCombineKind::Median => {
-            buf.clear();
-            for &(value, k) in pairs {
-                if !mask[k] {
-                    buf.push(value);
-                }
-            }
-            if buf.is_empty() {
-                T::nan()
-            } else {
-                T::from_f64(median_valid_in_place(buf))
-            }
-        }
-    }
+    T::from_f64(match kind {
+        FinalCombineKind::Mean => mean_valid(buf),
+        FinalCombineKind::Median => median_valid_in_place(buf),
+    })
 }
 
 // ---------- per-pixel sigclip / ccdclip ----------
 
-/// Returns (mask_out, low, upp, nit, output_flags).
-///
-/// Behaviour is selected by `SigClipParams`: `nkeep` may either revert a full
-/// violating iteration or allow strict cumulative sigma clipping.
+/// Translate the imcombiners parameters to the shared reducer parameters.
+fn reducer_sigclip_params(p: &SigClipParams) -> ReducerParams {
+    ReducerParams {
+        sigma_lower: p.sigma_lower,
+        sigma_upper: p.sigma_upper,
+        maxiters: p.maxiters,
+        ddof: p.ddof,
+        cenfunc: match p.cenfunc {
+            CenFunc::Mean => ReducerCenFunc::Mean,
+            CenFunc::Median => ReducerCenFunc::Median,
+            CenFunc::LowerMedian => ReducerCenFunc::LowerMedian,
+        },
+        // The imcombiners kernel receives an already-resolved clip center from
+        // the Python parser. Keep that explicit value when crossing the crate
+        // boundary; `None` is reserved for reducers' own cenfunc fallback.
+        clip_cen: Some(match p.clip_cen {
+            ClipCenter::Mean => ReducerClipCenter::Mean,
+            ClipCenter::Median => ReducerClipCenter::Median,
+            ClipCenter::LowerMedian => ReducerClipCenter::LowerMedian,
+            ClipCenter::ClippingCenter => ReducerClipCenter::ClippingCenter,
+        }),
+        stdfunc: match p.stdfunc {
+            StdFunc::Std => ReducerStdFunc::Std,
+            StdFunc::Mad => ReducerStdFunc::Mad,
+        },
+        nkeep: p.nkeep,
+        revert_on_nkeep: p.revert_on_nkeep,
+        // `make_sigclip_params` turns Python's `None` into `n`; keeping the
+        // concrete bound preserves direct Rust callers' usize semantics too.
+        maxrej: Some(p.maxrej),
+        final_min_retained: 0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reducer_sigclip_pixel<T: Float>(
+    col: &[T],
+    mask_in: &[bool],
+    p: &SigClipParams,
+    diagnostics: bool,
+    out_mask: &mut [bool],
+    restored_flags: Option<&mut [u8]>,
+    scratch: &mut SigClipPixelScratch,
+) -> SigClipPixelResult<T> {
+    // Restored-flags is a per-sample diagnostic even though the public wrapper
+    // does not request scalar diagnostics. The reducers API exposes both from
+    // one diagnostic pass, so request it internally and discard low/upp/std.
+    let need_diagnostics = diagnostics || restored_flags.is_some();
+    let reducer_params = reducer_sigclip_params(p);
+    let result = reducer_sigma_clip::clip(
+        col,
+        Some(mask_in),
+        &reducer_params,
+        ReducerOutputOptions {
+            reduction: None,
+            diagnostics: need_diagnostics,
+        },
+        &mut scratch.reducer_workspace,
+    )
+    .expect("generic sigclip requires valid sigma thresholds and mask length");
+
+    out_mask.copy_from_slice(result.rejected);
+
+    let diagnostic = result.diagnostics.as_ref();
+    if let (Some(flags), Some(diagnostic)) = (restored_flags, diagnostic) {
+        flags.copy_from_slice(diagnostic.restored_flags);
+    }
+
+    let (low, upp, std, nit, output_flags) = if let Some(diagnostic) = diagnostic {
+        (
+            if diagnostics {
+                diagnostic.low
+            } else {
+                T::nan()
+            },
+            if diagnostics {
+                diagnostic.upp
+            } else {
+                T::nan()
+            },
+            if diagnostics {
+                diagnostic.std
+            } else {
+                T::nan()
+            },
+            diagnostic.legacy_nit,
+            diagnostic.legacy_flags,
+        )
+    } else {
+        (T::nan(), T::nan(), T::nan(), 1, 0)
+    };
+
+    SigClipPixelResult {
+        low,
+        upp,
+        std,
+        nit,
+        output_flags,
+    }
+}
+
+fn reducer_sigclip_fused<T: Float>(
+    col: &[T],
+    mask_in: &[bool],
+    p: &SigClipParams,
+    kind: FinalCombineKind,
+    scratch: &mut SigClipPixelScratch,
+) -> T {
+    let reducer_params = reducer_sigclip_params(p);
+    let reduction = match kind {
+        FinalCombineKind::Mean => ReducerReduction::Mean,
+        FinalCombineKind::Median => ReducerReduction::Median,
+    };
+    let result = reducer_sigma_clip::clip(
+        col,
+        Some(mask_in),
+        &reducer_params,
+        ReducerOutputOptions {
+            reduction: Some(reduction),
+            diagnostics: false,
+        },
+        &mut scratch.reducer_workspace,
+    )
+    .expect("generic sigclip requires valid sigma thresholds and mask length");
+    result
+        .value
+        .expect("requested generic sigclip reduction missing")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sigclip_pixel<T: Float>(
     col: &[T],        // length N
@@ -908,6 +794,18 @@ fn sigclip_pixel<T: Float>(
     restored_flags: Option<&mut [u8]>,
     scratch: &mut SigClipPixelScratch,
 ) -> SigClipPixelResult<T> {
+    if !p.ccdclip {
+        return reducer_sigclip_pixel(
+            col,
+            mask_in,
+            p,
+            diagnostics,
+            out_mask,
+            restored_flags,
+            scratch,
+        );
+    }
+
     let n = col.len();
     let pre_masked = mask_in.iter().any(|&m| m);
     let mut restored_flags = restored_flags;
@@ -941,7 +839,7 @@ fn sigclip_pixel<T: Float>(
     for k in 0..p.maxiters {
         stopped_maxiters = k + 1 == p.maxiters;
         let (cen, _std_center, std, spread_sq) =
-            clipping_center_and_spread(col, mask, p, diagnostics, buf);
+            ccd_center_and_spread(col, mask, p, diagnostics, buf);
 
         if cen.is_nan() || !spread_sq.is_finite() {
             break;
@@ -952,61 +850,40 @@ fn sigclip_pixel<T: Float>(
         // Tentatively reject out-of-bounds; track new finite count.
         // We'll need to roll back if nkeep/maxrej limits trip; so save current mask + bounds.
         scratch.newly_masked.clear();
-        let n_finite_new = if p.ccdclip {
-            // IRAF scans the value-sorted retained window from each end and
-            // stops that side at the first sample within its own noise sigma.
-            scratch.sorted.clear();
-            scratch
-                .sorted
-                .extend((0..n).filter(|&i| !mask[i]).map(|i| (col[i].to_f64(), i)));
-            scratch.sorted.sort_unstable_by(|a, b| {
-                a.0.partial_cmp(&b.0)
-                    .expect("unmasked ccdclip samples must be finite")
-                    .then(a.1.cmp(&b.1))
-            });
-            let mut lo = 0usize;
-            let mut hi = scratch.sorted.len();
-            while lo < hi {
-                let (value, i) = scratch.sorted[lo];
-                let residual = (center - value) / ccdclip_sample_sigma(p, center, i);
-                if residual <= p.sigma_lower {
-                    break;
-                }
-                mask[i] = true;
-                scratch.newly_masked.push(i);
-                lo += 1;
+        // IRAF scans the value-sorted retained window from each end and stops
+        // that side at the first sample within its own noise sigma.
+        scratch.sorted.clear();
+        scratch
+            .sorted
+            .extend((0..n).filter(|&i| !mask[i]).map(|i| (col[i].to_f64(), i)));
+        scratch.sorted.sort_unstable_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .expect("unmasked ccdclip samples must be finite")
+                .then(a.1.cmp(&b.1))
+        });
+        let mut lo = 0usize;
+        let mut hi = scratch.sorted.len();
+        while lo < hi {
+            let (value, i) = scratch.sorted[lo];
+            let residual = (center - value) / ccdclip_sample_sigma(p, center, i);
+            if residual <= p.sigma_lower {
+                break;
             }
-            while hi > lo {
-                let (value, i) = scratch.sorted[hi - 1];
-                let residual = (value - center) / ccdclip_sample_sigma(p, center, i);
-                if residual <= p.sigma_upper {
-                    break;
-                }
-                mask[i] = true;
-                scratch.newly_masked.push(i);
-                hi -= 1;
+            mask[i] = true;
+            scratch.newly_masked.push(i);
+            lo += 1;
+        }
+        while hi > lo {
+            let (value, i) = scratch.sorted[hi - 1];
+            let residual = (value - center) / ccdclip_sample_sigma(p, center, i);
+            if residual <= p.sigma_upper {
+                break;
             }
-            n_finite_old - scratch.newly_masked.len()
-        } else {
-            let lower_limit_sq = p.sigma_lower * p.sigma_lower * spread_sq;
-            let upper_limit_sq = p.sigma_upper * p.sigma_upper * spread_sq;
-            let mut kept = 0usize;
-            for i in 0..n {
-                if !mask[i] {
-                    let delta = col[i].to_f64() - center;
-                    let delta_sq = delta * delta;
-                    if (delta < 0.0 && delta_sq > lower_limit_sq)
-                        || (delta > 0.0 && delta_sq > upper_limit_sq)
-                    {
-                        mask[i] = true;
-                        scratch.newly_masked.push(i);
-                    } else {
-                        kept += 1;
-                    }
-                }
-            }
-            kept
-        };
+            mask[i] = true;
+            scratch.newly_masked.push(i);
+            hi -= 1;
+        }
+        let n_finite_new = n_finite_old - scratch.newly_masked.len();
 
         if unbounded {
             let n_change = n_finite_old - n_finite_new;
@@ -1059,7 +936,7 @@ fn sigclip_pixel<T: Float>(
     out_mask.copy_from_slice(mask);
 
     let (low_out, upp_out) = if diagnostics {
-        col_minmax(col, out_mask)
+        col_minmax(col, out_mask, buf)
     } else {
         (T::nan(), T::nan())
     };
@@ -1080,42 +957,34 @@ fn sigclip_pixel<T: Float>(
     }
 }
 
-fn clipping_center_and_spread<T: Float>(
+fn ccd_center_and_spread<T: Float>(
     col: &[T],
     mask: &[bool],
     p: &SigClipParams,
     diagnostics: bool,
     buf: &mut Vec<f64>,
 ) -> (T, T, T, f64) {
-    let mut mean_std = None;
-    let mut mean_value = None;
-    let needs_mean_std = !p.ccdclip && p.clip_cen == ClipCenter::Mean;
-    let cen = if needs_mean_std {
-        let stats = col_nanmean_var(col, mask, p.ddof, buf);
-        mean_std = Some(stats);
-        mean_value = Some(stats.0);
-        match p.cenfunc {
-            CenFunc::Mean => stats.0,
-            CenFunc::Median => col_nanmedian(col, mask, buf),
-            CenFunc::LowerMedian => col_nanlmedian(col, mask, buf),
-        }
-    } else if p.cenfunc == CenFunc::Mean || p.clip_cen == ClipCenter::Mean {
-        let mean = col_nanmean(col, mask);
-        mean_value = Some(mean);
-        match p.cenfunc {
+    // The generic path is delegated to reducers before reaching this helper.
+    // Preserve the CCD branch's mean-first ordering when either the clipping
+    // center or center function requests the mean.
+    let (cen, mean_value) = if p.cenfunc == CenFunc::Mean || p.clip_cen == ClipCenter::Mean {
+        let mean = col_nanmean(col, mask, buf);
+        let cen = match p.cenfunc {
             CenFunc::Mean => mean,
             CenFunc::Median => col_nanmedian(col, mask, buf),
             CenFunc::LowerMedian => col_nanlmedian(col, mask, buf),
-        }
+        };
+        (cen, Some(mean))
     } else {
-        match p.cenfunc {
-            CenFunc::Mean => col_nanmean(col, mask),
+        let cen = match p.cenfunc {
+            CenFunc::Mean => col_nanmean(col, mask, buf),
             CenFunc::Median => col_nanmedian(col, mask, buf),
             CenFunc::LowerMedian => col_nanlmedian(col, mask, buf),
-        }
+        };
+        (cen, None)
     };
     let std_center = match p.clip_cen {
-        ClipCenter::Mean => mean_value.unwrap_or_else(|| col_nanmean(col, mask)),
+        ClipCenter::Mean => mean_value.unwrap_or_else(|| col_nanmean(col, mask, buf)),
         ClipCenter::Median => {
             if p.cenfunc == CenFunc::Median {
                 cen
@@ -1132,62 +1001,29 @@ fn clipping_center_and_spread<T: Float>(
         }
         ClipCenter::ClippingCenter => cen,
     };
-    let (std, spread_sq) = if p.ccdclip {
-        // Variance from the CCD noise model. The square root is only needed
-        // for diagnostics; clipping compares squared residuals to this value.
-        if std_center.is_nan() {
-            (T::nan(), f64::NAN)
-        } else {
-            let c = std_center.to_f64();
-            const NM1_FLOOR: f64 = 1e4 / 3.402_823_466e38;
-            let signal = c.max(0.0);
-            let v = (p.rdnoise_ref / p.gain_ref).powi(2).max(NM1_FLOOR)
-                + signal / p.gain_ref
-                + (signal * p.snoise_ref).powi(2);
-            let std = if diagnostics {
-                T::from_f64(v.sqrt())
-            } else {
-                T::nan()
-            };
-            (std, v)
-        }
+    // Variance from the CCD noise model. The square root is only needed for
+    // diagnostics; clipping compares squared residuals to this value.
+    let (std, spread_sq) = if std_center.is_nan() {
+        (T::nan(), f64::NAN)
     } else {
-        match p.stdfunc {
-            StdFunc::Std => {
-                let var = match p.clip_cen {
-                    ClipCenter::Mean => mean_std.map_or_else(
-                        || col_nanmean_var(col, mask, p.ddof, buf).1,
-                        |stats| stats.1,
-                    ),
-                    ClipCenter::Median | ClipCenter::LowerMedian => {
-                        col_nanvariance_about(col, mask, std_center, p.ddof)
-                    }
-                    ClipCenter::ClippingCenter => col_nanvariance_about(col, mask, cen, p.ddof),
-                };
-                let std = if diagnostics && var.is_finite() {
-                    T::from_f64(var.sqrt())
-                } else {
-                    T::nan()
-                };
-                (std, var)
-            }
-            StdFunc::Mad => {
-                let spread = col_nanmad_sigma_about(col, mask, std_center, p.ddof, buf);
-                let spread_sq = if spread.is_nan() {
-                    f64::NAN
-                } else {
-                    let spread = spread.to_f64();
-                    spread * spread
-                };
-                (spread, spread_sq)
-            }
-        }
+        let c = std_center.to_f64();
+        const NM1_FLOOR: f64 = 1e4 / 3.402_823_466e38;
+        let signal = c.max(0.0);
+        let v = (p.rdnoise_ref / p.gain_ref).powi(2).max(NM1_FLOOR)
+            + signal / p.gain_ref
+            + (signal * p.snoise_ref).powi(2);
+        let std = if diagnostics {
+            T::from_f64(v.sqrt())
+        } else {
+            T::nan()
+        };
+        (std, v)
     };
     (cen, std_center, std, spread_sq)
 }
 
-/// Sigclip / ccdclip driver (the only difference is how `std` is computed inside the loop,
-/// controlled by `p.ccdclip`).
+/// Reject a stack using shared sigma clipping or the per-sample CCD noise model.
+/// `p.ccdclip` selects the CCD path; generic sigma clipping runs in reducers.
 pub fn sigclip<T: Float>(
     arr: &ArrayView3<T>,
     mask_in: Option<&ArrayView3<bool>>,
@@ -1350,44 +1186,48 @@ fn sigclip_final_combine<T: Float>(
             scratch.mask_in_col[k] = mask_data.is_some_and(|m| m[raw_idx]);
             raw_idx += hw;
         }
-        sigclip_pixel(
-            &scratch.reject_col,
-            &scratch.mask_in_col,
-            p,
-            false,
-            &mut scratch.stat_buf,
-            &mut scratch.out_mask,
-            None,
-            &mut scratch.pixel,
-        );
-        final_combine(
-            &scratch.source_col,
-            &scratch.out_mask,
-            kind,
-            &mut scratch.stat_buf,
-        )
+        if p.ccdclip {
+            sigclip_pixel(
+                &scratch.reject_col,
+                &scratch.mask_in_col,
+                p,
+                false,
+                &mut scratch.stat_buf,
+                &mut scratch.out_mask,
+                None,
+                &mut scratch.pixel,
+            );
+            final_combine(
+                &scratch.source_col,
+                &scratch.out_mask,
+                kind,
+                &mut scratch.stat_buf,
+            )
+        } else {
+            reducer_sigclip_fused(
+                &scratch.source_col,
+                &scratch.mask_in_col,
+                p,
+                kind,
+                &mut scratch.pixel,
+            )
+        }
     };
 
-    let reject_kind = if p.ccdclip {
-        RejectKind::CcdClip
+    let vals: Vec<T> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(
+                || SigClipCombineScratch::<T>::with_capacity(n),
+                compute_pixel,
+            )
+            .collect()
     } else {
-        RejectKind::SigClip
+        let mut scratch = SigClipCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
     };
-    let vals: Vec<T> =
-        if should_parallel_reject_for::<T>(reject_kind, hw, n, final_output_mode(kind)) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(
-                    || SigClipCombineScratch::<T>::with_capacity(n),
-                    compute_pixel,
-                )
-                .collect()
-        } else {
-            let mut scratch = SigClipCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
 
     Array2::from_shape_vec((h, w), vals).expect("sigclip final-combine result shape mismatch")
 }
@@ -1443,17 +1283,21 @@ fn sigclip_final_combine_1d<T: Float>(
 
     let mut stat_buf = Vec::<f64>::with_capacity(n);
     let mut pixel_scratch = SigClipPixelScratch::new();
-    sigclip_pixel(
-        values,
-        mask,
-        p,
-        false,
-        &mut stat_buf,
-        &mut out_mask,
-        None,
-        &mut pixel_scratch,
-    );
-    final_combine(values, &out_mask, kind, &mut stat_buf)
+    if p.ccdclip {
+        sigclip_pixel(
+            values,
+            mask,
+            p,
+            false,
+            &mut stat_buf,
+            &mut out_mask,
+            None,
+            &mut pixel_scratch,
+        );
+        final_combine(values, &out_mask, kind, &mut stat_buf)
+    } else {
+        reducer_sigclip_fused(values, mask, p, kind, &mut pixel_scratch)
+    }
 }
 
 pub fn sigclip_mean_1d<T: Float>(values: &[T], mask_in: Option<&[bool]>, p: &SigClipParams) -> T {
@@ -1506,26 +1350,20 @@ pub fn sigclip_restored_flags<T: Float>(
         scratch.restored_col.clone()
     };
 
-    let reject_kind = if p.ccdclip {
-        RejectKind::CcdClip
+    let results: Vec<Vec<u8>> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(
+                || SigClipResultScratch::<T>::with_capacity(n),
+                compute_pixel,
+            )
+            .collect()
     } else {
-        RejectKind::SigClip
+        let mut scratch = SigClipResultScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
     };
-    let results: Vec<Vec<u8>> =
-        if should_parallel_reject_for::<T>(reject_kind, hw, n, RejectOutputMode::RestoredFlags) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(
-                    || SigClipResultScratch::<T>::with_capacity(n),
-                    compute_pixel,
-                )
-                .collect()
-        } else {
-            let mut scratch = SigClipResultScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
 
     let flags_slice = flags_out
         .as_slice_memory_order_mut()
@@ -1602,21 +1440,7 @@ fn sigclip_impl<T: Float>(
         }
     };
 
-    let reject_kind = if p.ccdclip {
-        RejectKind::CcdClip
-    } else {
-        RejectKind::SigClip
-    };
-    let results: Vec<Px<T>> = if should_parallel_reject_for::<T>(
-        reject_kind,
-        hw,
-        n,
-        if diagnostics {
-            RejectOutputMode::Diagnostics
-        } else {
-            RejectOutputMode::MaskOnly
-        },
-    ) {
+    let results: Vec<Px<T>> = if should_parallel_reject(hw, n) {
         (0..hw)
             .into_par_iter()
             .map_init(
@@ -1775,12 +1599,7 @@ pub fn minmax<T: Float>(
         }
     };
 
-    let results: Vec<Px<T>> = if should_parallel_reject_for::<T>(
-        RejectKind::MinMax,
-        hw,
-        n,
-        RejectOutputMode::Diagnostics,
-    ) {
+    let results: Vec<Px<T>> = if should_parallel_reject(hw, n) {
         (0..hw)
             .into_par_iter()
             .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
@@ -1859,18 +1678,17 @@ pub fn minmax_mask<T: Float>(
         scratch.mask.clone()
     };
 
-    let results: Vec<Vec<bool>> =
-        if should_parallel_reject_for::<T>(RejectKind::MinMax, hw, n, RejectOutputMode::MaskOnly) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
-                .collect()
-        } else {
-            let mut scratch = RankCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
+    let results: Vec<Vec<bool>> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
+            .collect()
+    } else {
+        let mut scratch = RankCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
+    };
 
     let mask_slice = mask_out
         .as_slice_memory_order_mut()
@@ -1992,7 +1810,7 @@ fn minmax_final_combine<T: Float>(
         }
         apply_minmax_pairs(&mut scratch.pairs_t, &mut scratch.mask, q_low, q_upp, false);
 
-        final_combine_from_sorted_pairs_t(
+        final_combine_from_sorted_pairs(
             &scratch.pairs_t,
             &scratch.mask,
             kind,
@@ -2000,18 +1818,17 @@ fn minmax_final_combine<T: Float>(
         )
     };
 
-    let vals: Vec<T> =
-        if should_parallel_reject_for::<T>(RejectKind::MinMax, hw, n, final_output_mode(kind)) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
-                .collect()
-        } else {
-            let mut scratch = RankCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
+    let vals: Vec<T> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
+            .collect()
+    } else {
+        let mut scratch = RankCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
+    };
 
     Array2::from_shape_vec((h, w), vals).expect("minmax final-combine result shape mismatch")
 }
@@ -2054,7 +1871,7 @@ fn minmax_final_combine_1d<T: Float>(
 
     apply_minmax_pairs(&mut pairs, &mut mask, q_low, q_upp, false);
     let mut stat_buf = Vec::<f64>::with_capacity(n);
-    final_combine_from_sorted_pairs_t(&pairs, &mask, kind, &mut stat_buf)
+    final_combine_from_sorted_pairs(&pairs, &mask, kind, &mut stat_buf)
 }
 
 pub fn minmax_mean_1d<T: Float>(
@@ -2118,13 +1935,13 @@ fn apply_pclip_pairs<T: Float>(
     let n_total = pairs.len();
     if n_total == 0 || n_total < MINCLIP || n_total < nkeep.saturating_add(1) {
         return if diagnostics {
-            col_minmax_from_masked_pairs::<T>(pairs, mask)
+            col_minmax_from_masked_pairs::<T>(pairs, mask, resid)
         } else {
             (T::nan(), T::nan())
         };
     }
 
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    pairs.sort_by(|a, b| f64::total_cmp(&a.0, &b.0));
 
     let n2_1based = 1 + n_total / 2;
     let even = n_total % 2 == 0;
@@ -2150,7 +1967,7 @@ fn apply_pclip_pairs<T: Float>(
     let sigma = sign * (pairs[n3_1based - 1].0 - med);
     if sigma == 0.0 {
         return if diagnostics {
-            col_minmax_from_masked_pairs::<T>(pairs, mask)
+            col_minmax_from_masked_pairs::<T>(pairs, mask, resid)
         } else {
             (T::nan(), T::nan())
         };
@@ -2223,7 +2040,7 @@ fn apply_pclip_pairs<T: Float>(
     }
 
     if diagnostics {
-        col_minmax_from_masked_pairs::<T>(pairs, mask)
+        col_minmax_from_masked_pairs::<T>(pairs, mask, resid)
     } else {
         (T::nan(), T::nan())
     }
@@ -2267,20 +2084,19 @@ fn pclip_values<T: Float>(
     (mask, low, upp, pre_masked as u8)
 }
 
-fn col_minmax_from_masked_pairs<T: Float>(pairs: &[(f64, usize)], mask: &[bool]) -> (T, T) {
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
+fn col_minmax_from_masked_pairs<T: Float>(
+    pairs: &[(f64, usize)],
+    mask: &[bool],
+    buf: &mut Vec<f64>,
+) -> (T, T) {
+    buf.clear();
     for &(value, k) in pairs {
         if !mask[k] {
-            lo = lo.min(value);
-            hi = hi.max(value);
+            buf.push(value);
         }
     }
-    if lo.is_infinite() {
-        (T::nan(), T::nan())
-    } else {
-        (T::from_f64(lo), T::from_f64(hi))
-    }
+    let (lo, upp) = minmax_valid(buf);
+    (T::from_f64(lo), T::from_f64(upp))
 }
 
 /// IRAF-style percentile clip: estimate sigma from a sorted rank offset around
@@ -2349,19 +2165,17 @@ pub fn pclip<T: Float>(
         }
     };
 
-    let results: Vec<Px<T>> =
-        if should_parallel_reject_for::<T>(RejectKind::PClip, hw, n, RejectOutputMode::Diagnostics)
-        {
-            (0..hw)
-                .into_par_iter()
-                .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
-                .collect()
-        } else {
-            let mut scratch = RankCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
+    let results: Vec<Px<T>> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
+            .collect()
+    } else {
+        let mut scratch = RankCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
+    };
 
     let mask_slice = mask_out
         .as_slice_memory_order_mut()
@@ -2442,18 +2256,17 @@ pub fn pclip_mask<T: Float>(
         scratch.mask.clone()
     };
 
-    let results: Vec<Vec<bool>> =
-        if should_parallel_reject_for::<T>(RejectKind::PClip, hw, n, RejectOutputMode::MaskOnly) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
-                .collect()
-        } else {
-            let mut scratch = RankCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
+    let results: Vec<Vec<bool>> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
+            .collect()
+    } else {
+        let mut scratch = RankCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
+    };
 
     let mask_slice = mask_out
         .as_slice_memory_order_mut()
@@ -2561,7 +2374,7 @@ fn pclip_final_combine<T: Float>(
             false,
         );
 
-        final_combine_from_sorted_pairs_f64(
+        final_combine_from_sorted_pairs(
             &scratch.pairs_f64,
             &scratch.mask,
             kind,
@@ -2569,18 +2382,17 @@ fn pclip_final_combine<T: Float>(
         )
     };
 
-    let vals: Vec<T> =
-        if should_parallel_reject_for::<T>(RejectKind::PClip, hw, n, final_output_mode(kind)) {
-            (0..hw)
-                .into_par_iter()
-                .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
-                .collect()
-        } else {
-            let mut scratch = RankCombineScratch::<T>::with_capacity(n);
-            (0..hw)
-                .map(|idx| compute_pixel(&mut scratch, idx))
-                .collect()
-        };
+    let vals: Vec<T> = if should_parallel_reject(hw, n) {
+        (0..hw)
+            .into_par_iter()
+            .map_init(|| RankCombineScratch::<T>::with_capacity(n), compute_pixel)
+            .collect()
+    } else {
+        let mut scratch = RankCombineScratch::<T>::with_capacity(n);
+        (0..hw)
+            .map(|idx| compute_pixel(&mut scratch, idx))
+            .collect()
+    };
 
     Array2::from_shape_vec((h, w), vals).expect("pclip final-combine result shape mismatch")
 }
@@ -2655,7 +2467,7 @@ fn pclip_final_combine_1d<T: Float>(
         false,
     );
     let mut stat_buf = Vec::<f64>::with_capacity(n);
-    final_combine_from_sorted_pairs_f64(&pairs, &mask, kind, &mut stat_buf)
+    final_combine_from_sorted_pairs(&pairs, &mask, kind, &mut stat_buf)
 }
 
 pub fn pclip_mean_1d<T: Float>(
@@ -2698,44 +2510,26 @@ pub fn pclip_median_1d<T: Float>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        should_parallel_reject, RejectDType, RejectKind, RejectOutputMode,
-        DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
-    };
+    use super::{should_parallel_reject, DEFAULT_REJECT_PARALLEL_HW_THRESHOLD};
 
     #[test]
     fn rejection_parallel_policy_is_owned_by_imc() {
         assert!(!should_parallel_reject(
-            RejectKind::SigClip,
             DEFAULT_REJECT_PARALLEL_HW_THRESHOLD - 1,
             31,
-            RejectDType::F32,
-            RejectOutputMode::FinalMedian,
         ));
         assert!(should_parallel_reject(
-            RejectKind::SigClip,
             DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
             31,
-            RejectDType::F32,
-            RejectOutputMode::FinalMedian,
         ));
     }
 
     #[test]
     fn rejection_parallel_policy_keeps_empty_work_serial() {
         assert!(!should_parallel_reject(
-            RejectKind::MinMax,
             DEFAULT_REJECT_PARALLEL_HW_THRESHOLD,
             0,
-            RejectDType::F64,
-            RejectOutputMode::MaskOnly,
         ));
-        assert!(!should_parallel_reject(
-            RejectKind::PClip,
-            0,
-            31,
-            RejectDType::F32,
-            RejectOutputMode::Diagnostics,
-        ));
+        assert!(!should_parallel_reject(0, 31));
     }
 }

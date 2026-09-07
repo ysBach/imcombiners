@@ -3,17 +3,12 @@
 //! The generic reduction algorithms live in the companion `reducers` crate.
 //! This module keeps imcombiners' small API-specific layer: method parsing,
 //! ndarray shape conversion, finite-only policy, and weighted output casting.
+//! Inputs must be C-contiguous; other layouts panic instead of mixing pixels.
 
 use ndarray::{Array2, Array3, ArrayView3};
-use rayon::prelude::*;
 use reducers::axis;
-use reducers::reducers_1d::{
-    lmedian_valid_in_place, median_valid_in_place, percentiles_valid_in_place, var_mean_valid,
-    Kind, Number,
-};
+use reducers::reducers_1d::{Kind, Number};
 use reducers::{Float, ScanPolicy};
-
-const DEFAULT_STACK_PARALLEL_HW_THRESHOLD: usize = 10_000;
 
 /// Combine method selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,94 +57,13 @@ fn axis0_shape<T>(arr: &ArrayView3<T>) -> (usize, usize, usize, usize) {
 }
 
 fn contiguous_data<'a, T>(arr: &'a ArrayView3<T>, name: &str) -> &'a [T] {
-    arr.as_slice_memory_order()
+    // Reducers interprets the slice as row-major (N, H*W).
+    arr.as_slice()
         .unwrap_or_else(|| panic!("{name} requires contiguous C-order arrays"))
 }
 
 fn array2_from_vec<T>(h: usize, w: usize, values: Vec<T>) -> Array2<T> {
     Array2::from_shape_vec((h, w), values).expect("reducers axis output has H*W elements")
-}
-
-#[inline]
-fn should_parallel_stack(hw: usize, n: usize) -> bool {
-    n > 0 && hw >= DEFAULT_STACK_PARALLEL_HW_THRESHOLD
-}
-
-#[inline]
-fn compact_finite_strided<T: Float>(
-    data: &[T],
-    pixel: usize,
-    n: usize,
-    hw: usize,
-    buf: &mut [T],
-) -> usize {
-    let mut count = 0;
-    let mut idx = pixel;
-    for _ in 0..n {
-        let x = data[idx];
-        if x.is_finite() {
-            buf[count] = x;
-            count += 1;
-        }
-        idx += hw;
-    }
-    count
-}
-
-#[inline]
-fn median_strided<T: Float>(data: &[T], pixel: usize, n: usize, hw: usize, buf: &mut [T]) -> T {
-    let count = compact_finite_strided(data, pixel, n, hw, buf);
-    T::from_f64(median_valid_in_place(&mut buf[..count]))
-}
-
-#[inline]
-fn lmedian_strided<T: Float>(data: &[T], pixel: usize, n: usize, hw: usize, buf: &mut [T]) -> T {
-    let count = compact_finite_strided(data, pixel, n, hw, buf);
-    T::from_f64(lmedian_valid_in_place(&mut buf[..count]))
-}
-
-#[inline]
-fn var_mean_strided<T: Float>(
-    data: &[T],
-    pixel: usize,
-    n: usize,
-    hw: usize,
-    ddof: usize,
-    buf: &mut [T],
-) -> (T, T) {
-    let count = compact_finite_strided(data, pixel, n, hw, buf);
-    let (var, mean) = var_mean_valid(&buf[..count], ddof);
-    (T::from_f64(var), T::from_f64(mean))
-}
-
-fn median_axis0_stack<T: Float>(arr: &ArrayView3<T>, lower: bool) -> Array2<T> {
-    let (n, h, w, outer) = axis0_shape(arr);
-    let data = contiguous_data(arr, "median kernel");
-    let mut values = vec![T::nan(); outer];
-
-    let compute_pixel = |tmp: &mut Vec<T>, (pixel, out_px): (usize, &mut T)| {
-        *out_px = if lower {
-            lmedian_strided(data, pixel, n, outer, tmp)
-        } else {
-            median_strided(data, pixel, n, outer, tmp)
-        };
-    };
-
-    if should_parallel_stack(outer, n) {
-        values
-            .par_iter_mut()
-            .enumerate()
-            .map_init(|| vec![T::zero(); n], compute_pixel)
-            .count();
-    } else {
-        let mut tmp = vec![T::zero(); n];
-        values
-            .iter_mut()
-            .enumerate()
-            .for_each(|item| compute_pixel(&mut tmp, item));
-    }
-
-    array2_from_vec(h, w, values)
 }
 
 /// Combine `arr` (N, H, W) along axis 0 with imcombiners finite-only semantics.
@@ -162,10 +76,6 @@ pub fn combine_axis0<T: Float>(
     ddof: usize,
 ) -> Array2<T> {
     let (n, h, w, outer) = axis0_shape(arr);
-
-    if matches!(kind, CombineKind::Median | CombineKind::LMedian) {
-        return median_axis0_stack(arr, matches!(kind, CombineKind::LMedian));
-    }
 
     let data = contiguous_data(arr, "combine kernel");
 
@@ -192,71 +102,29 @@ pub fn combine_axis0<T: Float>(
     array2_from_vec(h, w, values)
 }
 
-/// Return `(variance, mean)` along axis 0.
+/// Return finite-only `(variance, mean)` along axis 0 in the input dtype.
 pub fn variance_mean_axis0<T: Float>(arr: &ArrayView3<T>, ddof: usize) -> (Array2<T>, Array2<T>) {
     let (n, h, w, outer) = axis0_shape(arr);
     let data = contiguous_data(arr, "variance kernel");
-    let mut vars = vec![T::nan(); outer];
-    let mut means = vec![T::nan(); outer];
-
-    let compute_pixel =
-        |tmp: &mut Vec<T>, ((pixel, out_var), out_mean): ((usize, &mut T), &mut T)| {
-            let (var, mean) = var_mean_strided(data, pixel, n, outer, ddof, tmp);
-            *out_var = var;
-            *out_mean = mean;
-        };
-
-    if should_parallel_stack(outer, n) {
-        vars.par_iter_mut()
-            .enumerate()
-            .zip(means.par_iter_mut())
-            .map_init(|| vec![T::zero(); n], compute_pixel)
-            .count();
-    } else {
-        let mut tmp = vec![T::zero(); n];
-        vars.iter_mut()
-            .enumerate()
-            .zip(means.iter_mut())
-            .for_each(|item| compute_pixel(&mut tmp, item));
-    }
-
+    let (vars, means) = axis::variance_mean_axis0(data, n, outer, ddof, ScanPolicy::SkipNonFinite);
     (array2_from_vec(h, w, vars), array2_from_vec(h, w, means))
 }
 
-/// Return NaN-aware percentiles along axis 0.
+/// Return finite-only percentiles along axis 0 in the input dtype.
 ///
 /// The result shape is `(H, W, Q)` so each output pixel owns one contiguous
-/// percentile vector. Python moves the percentile axis to the front for the
-/// public NumPy-compatible shape.
+/// percentile vector. This Rust adapter retains that layout; Python callers
+/// use reducers directly with its NumPy-compatible leading percentile axis.
 pub fn percentiles_axis0<T: Float>(arr: &ArrayView3<T>, qs: &[f64]) -> Array3<T> {
     let (n, h, w, outer) = axis0_shape(arr);
     let nq = qs.len();
     let data = contiguous_data(arr, "percentile kernel");
 
-    let mut by_pixel = vec![f64::NAN; outer * nq];
-    if nq > 0 {
-        let compute_pixel = |tmp: &mut Vec<T>, (pixel, out_q): (usize, &mut [f64])| {
-            let count = compact_finite_strided(data, pixel, n, outer, tmp);
-            percentiles_valid_in_place(&mut tmp[..count], qs, out_q);
-        };
-
-        if should_parallel_stack(outer, n) {
-            by_pixel
-                .par_chunks_mut(nq)
-                .enumerate()
-                .map_init(|| vec![T::zero(); n], compute_pixel)
-                .count();
-        } else {
-            let mut tmp = vec![T::zero(); n];
-            by_pixel
-                .chunks_mut(nq)
-                .enumerate()
-                .for_each(|item| compute_pixel(&mut tmp, item));
-        }
-    }
-
-    let values = by_pixel.into_iter().map(T::from_f64).collect();
-    Array3::from_shape_vec((h, w, nq), values).expect("percentile output has H*W*Q elements")
+    let values = axis::percentiles_axis0(data, n, outer, qs, ScanPolicy::SkipNonFinite);
+    // Reducers returns (Q, H*W); preserve imcombiners' contiguous (H, W, Q).
+    Array3::from_shape_fn((h, w, nq), |(y, x, q)| {
+        T::from_f64(values[q * outer + y * w + x])
+    })
 }
 
 pub fn lmedian_axis0_ord<T>(arr: &ArrayView3<T>) -> Array2<T>

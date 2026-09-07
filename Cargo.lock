@@ -269,8 +269,6 @@ dependencies = [
 [[package]]
 name = "reducers"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07d04b1fe8f55b5694092e0afe10dcb9d66aa1a0b7579e092c23a8f2c431e205"
 dependencies = [
  "rayon",
 ]

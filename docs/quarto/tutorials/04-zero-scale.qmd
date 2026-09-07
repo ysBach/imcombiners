@@ -108,7 +108,20 @@ that should be subtracted in full.
 
 Pass one of `"mean"`, `"median"`, `"sum"`, `"min"`, or `"max"` as `zero=` or `scale=`, and Standard Combiner computes that statistic over each plane's pixels automatically. Sigma-clipped statistics are available as `"sigclip_mean"` / `"mean_sc"` and `"sigclip_median"` / `"median_sc"` / `"med_sc"`.
 
+Built-in statistics use finite samples only: both `NaN` and infinity are
+excluded. For example, a plane containing `[1, inf, 3]` now gives a mean scale
+of `2` with `scale_to_0th=False`; the previous plain statistic produced an
+invalid infinite scale. Custom callables choose their own nonfinite policy.
+
 The sigma-clipped aliases use `sigma=3`, `maxiters=5`, `cenfunc="median"`, `clip_cen=None`, and `ddof=0` by default. Tune them with `zero_sigclip_kwargs` or `scale_sigclip_kwargs`; `cenfunc` and `clip_cen` also accept lower median as `"lmedian"`/`"lmed"`.
+
+These aliases use the shared sigma-clipping engine on `float64` samples, with
+no minimum-survivor rollback. Rejections are cumulative: a rejected value
+stays excluded if later thresholds move. The previous normalization loop
+could admit that value again. Zero spread now follows the shared squared
+threshold rule instead of stopping by itself; floating-point underflow still
+limits comparisons. If no samples survive, the statistic is `NaN` and normal
+zero/scale validation rejects it.
 
 ```{python}
 # Divide each frame by its per-plane median — robust to pixel outliers
@@ -132,7 +145,8 @@ out_sc = cmb_sc.combine(
 print(f"scale='med_sc': mean={out_sc.mean():.4f}")
 ```
 
-This is equivalent to computing the medians manually and passing them:
+For this finite synthetic stack, this is equivalent to computing the medians
+manually and passing them:
 
 ```{python}
 per_plane_median = np.median(stack, axis=(1, 2))

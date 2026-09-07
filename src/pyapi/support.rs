@@ -1,40 +1,12 @@
 //! Shared helpers for the PyO3 layer (dtype dispatch + tuple builders).
 
-use ndarray::{Array1, Array2, ArrayView3};
-use numpy::{Element, IntoPyArray, PyArray3, PyArrayMethods};
-use pyo3::exceptions::PyTypeError;
+use ndarray::Array1;
+use numpy::{Element, IntoPyArray};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
 use crate::kernel::reject::{RejectOutput, RejectOutput1d};
 use crate::kernel::utils::Float;
-
-/// Run a generic kernel `f` against `arr` after dispatching on its dtype.
-/// `f` takes `(view3<T>, optional mask view)` and returns an `Array2<T>`.
-pub(crate) fn dispatch_combine<'py, F32, F64>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    f32_kernel: F32,
-    f64_kernel: F64,
-) -> PyResult<Bound<'py, PyAny>>
-where
-    F32: FnOnce(ArrayView3<f32>) -> Array2<f32>,
-    F64: FnOnce(ArrayView3<f64>) -> Array2<f64>,
-{
-    if let Ok(a) = arr.cast::<PyArray3<f32>>() {
-        let a = a.readonly();
-        let out = f32_kernel(a.as_array());
-        Ok(out.into_pyarray(py).into_any())
-    } else if let Ok(a) = arr.cast::<PyArray3<f64>>() {
-        let a = a.readonly();
-        let out = f64_kernel(a.as_array());
-        Ok(out.into_pyarray(py).into_any())
-    } else {
-        Err(PyTypeError::new_err(
-            "arr must be a 3-D float32 or float64 NumPy array",
-        ))
-    }
-}
 
 /// Pack a `RejectOutput<T>` into the standard 6-tuple
 /// `(mask_rej, std, low, upp, nit, output_flags)`.

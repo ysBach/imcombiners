@@ -1,65 +1,8 @@
-//! Shared helpers: a tiny `Float` trait so combine/reject kernels can be generic
-//! over `f32` / `f64` without pulling in `num_traits`.
+//! Shared kernel imports.
+//!
+//! `Float` is re-exported from `reducers` so the image kernels and the generic
+//! sigma-clipping implementation use one trait contract. This is a deliberate
+//! API boundary: downstream Rust element types must implement
+//! [`reducers::Float`] when implementing custom kernel integrations.
 
-pub trait Float: Copy + PartialOrd + Send + Sync + 'static {
-    fn nan() -> Self;
-    fn is_finite(self) -> bool;
-    fn is_nan(self) -> bool;
-    fn zero() -> Self;
-    fn from_f64(x: f64) -> Self;
-    fn to_f64(self) -> f64;
-}
-
-impl Float for f32 {
-    #[inline]
-    fn nan() -> Self {
-        f32::NAN
-    }
-    #[inline]
-    fn is_finite(self) -> bool {
-        f32::is_finite(self)
-    }
-    #[inline]
-    fn is_nan(self) -> bool {
-        f32::is_nan(self)
-    }
-    #[inline]
-    fn zero() -> Self {
-        0.0
-    }
-    #[inline]
-    fn from_f64(x: f64) -> Self {
-        x as f32
-    }
-    #[inline]
-    fn to_f64(self) -> f64 {
-        self as f64
-    }
-}
-
-impl Float for f64 {
-    #[inline]
-    fn nan() -> Self {
-        f64::NAN
-    }
-    #[inline]
-    fn is_finite(self) -> bool {
-        f64::is_finite(self)
-    }
-    #[inline]
-    fn is_nan(self) -> bool {
-        f64::is_nan(self)
-    }
-    #[inline]
-    fn zero() -> Self {
-        0.0
-    }
-    #[inline]
-    fn from_f64(x: f64) -> Self {
-        x
-    }
-    #[inline]
-    fn to_f64(self) -> f64 {
-        self
-    }
-}
+pub use reducers::Float;

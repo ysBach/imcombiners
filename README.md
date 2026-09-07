@@ -6,7 +6,11 @@
 </p>
 
 
-`imcombiners` was built for astronomical image-stack combination. Generic reductions now live in the companion `reducers` package; imcombiners focuses on stack combination plus imcombine-style rejection. Pure stack reductions use `reducers` with imcombiners' finite-only policy: both `NaN` and `inf` are skipped.
+`imcombiners` combines astronomical image stacks. Pure reductions and generic
+sigma clipping use the companion [`reducers`][package-reducers] package;
+imcombiners provides the image workflow, CCD noise model, and IRAF rejection
+rules. Stack reductions and built-in zero/scale statistics skip both `NaN`
+and `inf`.
 
 Documentation: https://ysbach.github.io/imcombiners/
 GitHub: https://github.com/ysBach/imcombiners
@@ -76,6 +80,12 @@ OR
 uv pip install -e .
 ```
 
+**Development checkout:** the shared sigma-clipping API currently comes from
+the sibling `../reducers` source tree. A release containing that API has not
+yet been selected. Publishing this migration requires releasing reducers and
+updating imcombiners' dependency declarations. See the
+[migration notes](docs/shared-sigma-clipping.md) for behavior changes.
+
 For Rust crate use:
 
 ```toml
@@ -121,3 +131,5 @@ source separately from the installed Python distribution. Older builds report
 
 For version tags and automated PyPI/crates.io publishing, see
 [the release procedure](https://github.com/ysBach/imcombiners/blob/main/RELEASING.md).
+
+[package-reducers]: https://github.com/ysbach/reducers

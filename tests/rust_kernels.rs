@@ -1,6 +1,8 @@
 //! Integration coverage for the public, PyO3-independent Rust kernel API.
 
-use _core::kernel::combine::{combine_axis0, lmedian_axis0_ord, CombineKind};
+use _core::kernel::combine::{
+    combine_axis0, lmedian_axis0_ord, percentiles_axis0, variance_mean_axis0, CombineKind,
+};
 use _core::kernel::reject::{
     sigclip, sigclip_mask, sigclip_mean, CenFunc, ClipCenter, SigClipParams, StdFunc,
 };
@@ -52,6 +54,16 @@ fn empty_float_stack_combines_to_nan() {
 }
 
 #[test]
+#[should_panic(expected = "combine kernel requires contiguous C-order arrays")]
+fn combine_axis0_rejects_fortran_order_views() {
+    let stack = Array3::from_shape_vec((2, 2, 2), (0..8).map(f64::from).collect()).unwrap();
+    let fortran = stack.view().permuted_axes([2, 1, 0]);
+    assert!(fortran.as_slice_memory_order().is_some());
+    assert!(!fortran.is_standard_layout());
+    combine_axis0(&fortran, CombineKind::Mean, None, 0);
+}
+
+#[test]
 fn integer_lower_median_preserves_values_beyond_f64_precision() {
     let base = 1_i64 << 53;
     let stack = Array3::from_shape_vec(
@@ -72,6 +84,99 @@ fn integer_lower_median_preserves_values_beyond_f64_precision() {
     let result = lmedian_axis0_ord(&stack.view());
     assert_eq!(result[[0, 0]], base + 3);
     assert_eq!(result[[0, 1]], base + 4);
+}
+
+#[test]
+fn percentiles_preserve_pixel_layout_query_order_and_float_dtype() {
+    macro_rules! check_dtype {
+        ($ty:ty) => {{
+            let stack = Array3::<$ty>::from_shape_vec(
+                (4, 1, 3),
+                vec![
+                    1.0 as $ty,
+                    <$ty>::NAN,
+                    <$ty>::NAN,
+                    3.0 as $ty,
+                    2.0 as $ty,
+                    <$ty>::INFINITY,
+                    5.0 as $ty,
+                    <$ty>::INFINITY,
+                    <$ty>::NAN,
+                    9.0 as $ty,
+                    6.0 as $ty,
+                    <$ty>::NEG_INFINITY,
+                ],
+            )
+            .unwrap();
+
+            let out: Array3<$ty> = percentiles_axis0(&stack.view(), &[100.0, 0.0, 50.0, 25.0]);
+            assert_eq!(out.shape(), &[1, 3, 4]);
+            assert!(out.is_standard_layout());
+            let values = out.as_slice().unwrap();
+            assert_eq!(
+                &values[..4],
+                &[9.0 as $ty, 1.0 as $ty, 4.0 as $ty, 2.5 as $ty]
+            );
+            assert_eq!(
+                &values[4..8],
+                &[6.0 as $ty, 2.0 as $ty, 4.0 as $ty, 3.0 as $ty]
+            );
+            assert!(values[8..].iter().all(|value| value.is_nan()));
+
+            let empty: Array3<$ty> = percentiles_axis0(&stack.view(), &[]);
+            assert_eq!(empty.shape(), &[1, 3, 0]);
+            assert!(empty.is_empty());
+            assert!(empty.is_standard_layout());
+        }};
+    }
+
+    check_dtype!(f32);
+    check_dtype!(f64);
+}
+
+#[test]
+fn paired_variance_mean_preserves_mean_when_variance_is_undefined() {
+    macro_rules! check_dtype {
+        ($ty:ty) => {{
+            let stack = Array3::<$ty>::from_shape_vec(
+                (3, 1, 3),
+                vec![
+                    1.0 as $ty,
+                    <$ty>::NAN,
+                    <$ty>::NAN,
+                    3.0 as $ty,
+                    2.0 as $ty,
+                    <$ty>::INFINITY,
+                    5.0 as $ty,
+                    <$ty>::INFINITY,
+                    <$ty>::NEG_INFINITY,
+                ],
+            )
+            .unwrap();
+
+            let (variance, mean) = variance_mean_axis0(&stack.view(), 1);
+            assert_eq!(variance.shape(), &[1, 3]);
+            assert_eq!(mean.shape(), &[1, 3]);
+            assert!(variance.is_standard_layout());
+            assert!(mean.is_standard_layout());
+            assert_eq!(variance[[0, 0]], 4.0 as $ty);
+            assert_eq!(mean[[0, 0]], 3.0 as $ty);
+            assert!(variance[[0, 1]].is_nan());
+            assert_eq!(mean[[0, 1]], 2.0 as $ty);
+            assert!(variance[[0, 2]].is_nan());
+            assert!(mean[[0, 2]].is_nan());
+
+            let empty = Array3::<$ty>::from_shape_vec((0, 1, 2), Vec::new()).unwrap();
+            let (variance, mean) = variance_mean_axis0(&empty.view(), 0);
+            assert_eq!(variance.shape(), &[1, 2]);
+            assert_eq!(mean.shape(), &[1, 2]);
+            assert!(variance.iter().all(|value| value.is_nan()));
+            assert!(mean.iter().all(|value| value.is_nan()));
+        }};
+    }
+
+    check_dtype!(f32);
+    check_dtype!(f64);
 }
 
 #[test]
