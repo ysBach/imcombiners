@@ -174,7 +174,8 @@ def test_print_results_includes_copyable_shell_and_python_snippets(capsys):
     assert "speedup_vs_serial" in out
     assert "export RAYON_NUM_THREADS=8" in out
     assert "IMC_PARALLEL_THRESHOLD" not in out
-    assert "rejection kernels use imc's internal rejection-parallel policy" in out
+    assert "generic sigma clipping follow reducers grain settings" in out
+    assert "CCD/IRAF rejection uses imc's internal parallel policy" in out
     assert "import reducers as rd" in out
     assert "rd.get_num_threads()" in out
     assert "imc.set_rayon_num_threads" not in out

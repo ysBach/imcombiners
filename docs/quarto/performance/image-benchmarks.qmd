@@ -92,7 +92,7 @@ Columns:
 |---|---|
 | **imc** | Standard Combiner on the original input dtype, ms. For supported single-rejector mean/median sigclip rows with `diagnostics=None`, this dispatches through the fused kernel. |
 | **imc_chain** | Chained Combiner path, ms. For rejection rows this retains diagnostics and pipeline state, so it intentionally does more work than fast output-only routes. For simple rows it is the same basic `cmb.combine(...)` shape without rejection diagnostics. |
-| **imc_opt** | optimized direct path on a prepared contiguous float workspace with `validate=False`, ms. The current simple mean/median rows use the imcombiners stack dispatcher: mean delegates to reducers, while floating median retains imcombiners' Rust traversal. Sigclip rows call the fused `imck.sigclip_combine(...)` kernel with `mask=` directly. |
+| **imc_opt** | optimized direct path on a prepared contiguous float workspace with `validate=False`, ms. Simple mean/median rows use reducers' axis kernels. Sigclip rows call the fused `imck.sigclip_combine(...)` adapter with `mask=`. Recorded timings describe the listed build, not the current checkout. |
 | **ap_bn** | NumPy `nanmean`/`nanmedian` for simple rows; Astropy `sigma_clip` plus NumPy `nan*` reduction for sigclip rows, ms |
 | **ccdproc** | `ccdproc.Combiner`, ms |
 | **imc/opt** | imc ÷ imc_opt - values above 1.0 mean the optimized direct path is faster than Standard Combiner |

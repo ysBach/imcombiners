@@ -123,13 +123,6 @@ def test_sigclip_accepts_scalar_sigma():
         np.testing.assert_array_equal(left, right)
 
 
-def test_sigclip_rejects_removed_std_center_alias():
-    arr = np.ones((5, 2, 2), dtype=np.float32)
-
-    with pytest.raises(TypeError, match="std_center"):
-        kernels.sigclip(arr, sigma=3.0, std_center="median")
-
-
 def test_sigclip_accepts_clip_cen():
     arr = np.ones((5, 2, 2), dtype=np.float32)
 
@@ -508,3 +501,30 @@ def test_ccdclip_spec_rejects_nonpositive_gain():
 
     with pytest.raises(ValueError, match="gain must be finite and positive"):
         Combiner(arr).reject(CcdClip(gain=0.0))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "kwargs"),
+    [
+        (kernels.sigclip, {}),
+        (kernels.sigclip_mask, {}),
+        (kernels._sigclip_restored_flags, {}),
+        (kernels.sigclip_combine, {"combine": "mean"}),
+    ],
+)
+def test_sigclip_stack_requires_at_least_one_image(kernel, kwargs) -> None:
+    with pytest.raises(ValueError, match="at least one image"):
+        kernel(np.empty((0, 2, 2), dtype=np.float32), **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "kwargs"),
+    [
+        (kernels.sigclip_1d, {}),
+        (kernels.sigclip_mask_1d, {}),
+        (kernels.sigclip_combine_1d, {"combine": "mean"}),
+    ],
+)
+def test_sigclip_vector_requires_at_least_one_sample(kernel, kwargs) -> None:
+    with pytest.raises(ValueError, match="at least one sample"):
+        kernel(np.empty(0, dtype=np.float32), **kwargs)

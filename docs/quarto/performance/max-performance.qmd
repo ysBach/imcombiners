@@ -16,12 +16,12 @@ and memory traffic matter. The following implementation choices are intended to
 change runtime and memory traffic, not mathematical results. Here, "vector" is a Rust term for a contiguous 1-D array.
 
 - **Fuse output-only rejection and final reduction when it is exact.** IRAF avoids duplicate work when the rejection path already has the retained samples needed for the requested final value. `imc` applies that work-elimination principle through supported `mean`/`median` output-only Rust paths.
-- **Hybrid reducer ownership.** General-purpose reducers live in `reducers`; `imc` calls them for generic stack reductions where their axis kernels are competitive. `imc` keeps image-stack-specific median traversal and fused reject+combine loops when per-output scratch reuse, mask handling, or rejection state makes the generic reducer shape slower.
+- **Shared reductions.** Plain stack reductions, generic sigma clipping, and mask growth call `reducers`. IMC retains the CCD, linear, and IRAF-specific rejection rules and uses reducers arithmetic for the selected samples.
 - **Axis-first public layout.** `(N, *spatial)` matches the cheap `np.stack(images, axis=0)` construction path. Building a C-order `(H, W, N)` cube from separate images can cost a lot; see [Why The Stack Axis Is First](#why-the-stack-axis-is-first).
 - **Prepared float workspaces.** Public calls validate and promote dtypes at the boundary; hot loops can prepare a C-contiguous `float32`/`float64` workspace once and then use `validate=False` on already-checked data.
 - **Fused output-only kernels.** When `diagnostics=None`, mean/median rejection calls combine rejection and final reduction in one Rust pass. If it were not for this, the code should make a full rejection mask, copying a NaN-filled stack, and calling a second combine kernel.
-- **Selective order statistics instead of full sort.** Median/percentile-style combine kernels compact finite values for one output pixel and select only the needed order statistic instead of sorting the whole per-pixel stack. `imc` owns the image-stack traversal and scratch reuse; `reducers` supplies the valid-buffer in-place selection primitives used after compaction.
-- **Fused variance/mean only when both are requested.** Plain variance uses reducers' axis scan directly. When `return_mean=True`, `imc` compacts each finite output stack into reused scratch and calls reducers' borrowed-slice `(variance, mean)` primitive so the mean is not computed by a second full axis reduction.
+- **Selective order statistics instead of full sort.** Reducers supplies the axis traversal and order-statistic selection for plain stack medians and percentiles. Local domain-specific rejection uses its valid-buffer selection primitives after choosing surviving samples.
+- **Fused variance/mean only when both are requested.** Both variance paths call reducers' axis API. `return_mean=True` requests the paired variance and mean from that call, avoiding a second axis reduction.
 - **Per-worker scratch reuse.** Each Rayon worker keeps reusable temporary buffers for one per-output stack: copied pixel values, boolean masks, sorted rank pairs, and statistic work arrays. As the worker moves from one output pixel to the next, those buffers are cleared and refilled instead of newly allocated.
 - **Scratch reuse in diagnostic rejection.** Full diagnostic `sigclip`, `minmax`, and `pclip` paths also reuse per-worker stack-axis buffer, mask, rank-pair, residual, and statistic buffers; only the final per-output mask/diagnostic payload is retained.
 - **Raw contiguous slice indexing.** After validation, the Rust kernels require C-contiguous NumPy arrays. They view the stack as one flat memory slice and compute offsets directly, avoiding repeated multidimensional ndarray indexing and shape/stride bookkeeping in inner loops.
@@ -346,12 +346,14 @@ Reserve `validate=False` for workloads where profiling shows a real bottleneck; 
 The default settings are good enough for most use cases.
 :::
 
-`imcombiners` uses the same Rayon worker pool as `reducers`, but rejection
-kernels keep an imc-owned internal parallel policy.
+Both packages use Rayon. Python stack reductions, generic sigma clipping, and
+mask growth run in the reducers extension. CCD and IRAF-specific rejection run
+in the imcombiners extension with its own parallel policy. Sharing Rust source
+does not make these separate extensions share runtime settings.
 
 - **`RAYON_NUM_THREADS`** — how many threads Rayon uses inside Rust kernels. Set it before starting Python; Rayon reads it once at thread-pool initialization.
-- **`reducers` parallel grains** — per-kernel work grains for generic reducers axis reductions. Use reducers' built-in defaults for ordinary use, or run its autotuner on the target machine.
-- **imc rejection policy** — private heuristics for iterative rejection, rank-pair masks, diagnostics, and fused reject+combine paths. These are benchmarked in imc because their cost model is not the same as a generic reducers median or percentile.
+- **`reducers` parallel grains** — work grains for axis reductions and generic sigma clipping. Sigma clipping uses the `axis_order` grain. Start with the built-in defaults and benchmark changes on the target machine.
+- **imc rejection policy** — private scheduling for CCD, linear, and IRAF rank rejection, including their diagnostics and fused outputs.
 
 Set the Rayon thread count from the shell before starting Python:
 
@@ -372,11 +374,10 @@ print(rd.get_parallel_grains())
 # python -m reducers.autotuner
 ```
 
-There is no separate imcombiners parallel-control API. This is intentional:
-general reductions are implemented by `reducers`, while imc rejection kernels
-own their private crossover policy. If a rejection benchmark regresses, tune the
-imc rejection policy and only propose a reducers API when the pattern is generic
-outside imcombiners.
+There is no separate imcombiners parallel-control API. Generic reductions and
+sigma clipping use reducers' settings. CCD, linear, and IRAF rank rejection
+use IMC's internal scheduling. Measure the operation that matters to your
+pipeline before changing thread counts or grains.
 
 ### Thread Benchmark Script
 
@@ -421,10 +422,9 @@ based on `SLURM_CPUS_PER_TASK`, or `--force-test` to get the sparse
 :::
 
 ::: {.callout-note}
-The benchmark uses the active reducers grain settings for generic reducer
-operations and imc's internal policy for rejection kernels. It does not force
-reducers grains to make rejection kernels parallel; rejection crossover tuning
-belongs in imc.
+The benchmark uses the active reducers grain settings for reductions and
+generic sigma clipping. CCD, linear, and IRAF rank rejection use IMC's internal
+policy. The script changes thread counts without overriding either policy.
 :::
 
 **More threads does not always mean faster.** Repeated runs can recommend

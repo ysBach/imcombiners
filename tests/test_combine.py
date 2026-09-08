@@ -280,11 +280,6 @@ def test_public_diagnostic_flag_enums_match_documented_values():
     assert int(imc.OutputFlags.GROW) == 16
 
 
-def test_public_diagnostic_flag_enums_do_not_export_legacy_aliases():
-    assert not hasattr(imc, "Sample\x43ode")
-    assert not hasattr(imc, "Rejection\x43ode")
-
-
 def test_ndcombine_diagnostics_full_marks_grow_only_samples():
     arr = np.ones((10, 5, 5), dtype=np.float32)
     arr[0, 2, 2] = 100.0

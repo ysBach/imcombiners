@@ -5,15 +5,11 @@
 //! is a smell that we explicitly avoid here (it hides the type system and lets
 //! irrelevant kwargs through silently).
 
-use numpy::{
-    IntoPyArray, PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3,
-    PyReadonlyArrayDyn,
-};
+use numpy::{IntoPyArray, PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-use crate::kernel::mask::grow_mask as k_grow_mask;
 use crate::kernel::reject::{
     ccdclip_mean as k_ccdclip_mean, ccdclip_mean_1d as k_ccdclip_mean_1d,
     ccdclip_median as k_ccdclip_median, ccdclip_median_1d as k_ccdclip_median_1d,
@@ -26,8 +22,6 @@ use crate::kernel::reject::{
     pclip_mean as k_pclip_mean, pclip_mean_1d as k_pclip_mean_1d, pclip_median as k_pclip_median,
     pclip_median_1d as k_pclip_median_1d, sigclip as k_sigclip, sigclip_1d as k_sigclip_1d,
     sigclip_mask as k_sigclip_mask, sigclip_mask_1d as k_sigclip_mask_1d,
-    sigclip_mean as k_sigclip_mean, sigclip_mean_1d as k_sigclip_mean_1d,
-    sigclip_median as k_sigclip_median, sigclip_median_1d as k_sigclip_median_1d,
     sigclip_restored_flags as k_sigclip_restored_flags, CenFunc, ClipCenter, LinearClipParams,
     SigClipParams, StdFunc,
 };
@@ -36,11 +30,8 @@ use crate::kernel::utils::Float;
 use super::support::{reject_1d_to_tuple, reject_to_tuple};
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(sigclip, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_1d, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip_1d, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_restored_flags, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip_restored_flags, m)?)?;
     m.add_function(wrap_pyfunction!(linearclip, m)?)?;
     m.add_function(wrap_pyfunction!(linearclip_1d, m)?)?;
@@ -49,12 +40,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(minmax_1d, m)?)?;
     m.add_function(wrap_pyfunction!(pclip, m)?)?;
     m.add_function(wrap_pyfunction!(pclip_1d, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_mask, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_mask_1d, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_mean, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_mean_1d, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_median, m)?)?;
-    m.add_function(wrap_pyfunction!(sigclip_median_1d, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip_mask, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip_mask_1d, m)?)?;
     m.add_function(wrap_pyfunction!(ccdclip_mean, m)?)?;
@@ -73,7 +58,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pclip_mean_1d, m)?)?;
     m.add_function(wrap_pyfunction!(pclip_median, m)?)?;
     m.add_function(wrap_pyfunction!(pclip_median_1d, m)?)?;
-    m.add_function(wrap_pyfunction!(grow_mask, m)?)?;
     Ok(())
 }
 
@@ -145,38 +129,6 @@ fn run_sigclip_mask_kind<'py>(
     }
 }
 
-fn run_sigclip_mask_1d_kind<'py>(
-    py: Python<'py>,
-    values: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray1<'py, bool>>,
-    params: SigClipParams,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(a) = values.cast::<PyArray1<f32>>() {
-        let a = a.readonly();
-        let values = a.as_slice().unwrap();
-        let mask_slice = mask.as_ref().map(|m| m.as_slice().unwrap());
-        if validate {
-            validate_1d_inputs(values.len(), mask_slice.map(<[bool]>::len))?;
-        }
-        let out = k_sigclip_mask_1d::<f32>(values, mask_slice, &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else if let Ok(a) = values.cast::<PyArray1<f64>>() {
-        let a = a.readonly();
-        let values = a.as_slice().unwrap();
-        let mask_slice = mask.as_ref().map(|m| m.as_slice().unwrap());
-        if validate {
-            validate_1d_inputs(values.len(), mask_slice.map(<[bool]>::len))?;
-        }
-        let out = k_sigclip_mask_1d::<f64>(values, mask_slice, &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else {
-        Err(PyTypeError::new_err(
-            "values must be a 1-D float32 or float64 NumPy array",
-        ))
-    }
-}
-
 fn run_sigclip_restored_flags_kind<'py>(
     py: Python<'py>,
     arr: &Bound<'py, PyAny>,
@@ -209,80 +161,12 @@ fn run_sigclip_restored_flags_kind<'py>(
     }
 }
 
-fn run_sigclip_mean_kind<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    params: SigClipParams,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(a) = arr.cast::<PyArray3<f32>>() {
-        let a = a.readonly();
-        let view = a.as_array();
-        let mview = mask.as_ref().map(|m| m.as_array());
-        if validate {
-            validate_reject_inputs(view.shape(), mview.as_ref().map(|m| m.shape()))?;
-        }
-        let out = k_sigclip_mean::<f32>(&view, mview.as_ref(), &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else if let Ok(a) = arr.cast::<PyArray3<f64>>() {
-        let a = a.readonly();
-        let view = a.as_array();
-        let mview = mask.as_ref().map(|m| m.as_array());
-        if validate {
-            validate_reject_inputs(view.shape(), mview.as_ref().map(|m| m.shape()))?;
-        }
-        let out = k_sigclip_mean::<f64>(&view, mview.as_ref(), &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else {
-        Err(PyTypeError::new_err(
-            "arr must be a 3-D float32 or float64 NumPy array",
-        ))
-    }
-}
-
-fn run_sigclip_median_kind<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    params: SigClipParams,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(a) = arr.cast::<PyArray3<f32>>() {
-        let a = a.readonly();
-        let view = a.as_array();
-        let mview = mask.as_ref().map(|m| m.as_array());
-        if validate {
-            validate_reject_inputs(view.shape(), mview.as_ref().map(|m| m.shape()))?;
-        }
-        let out = k_sigclip_median::<f32>(&view, mview.as_ref(), &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else if let Ok(a) = arr.cast::<PyArray3<f64>>() {
-        let a = a.readonly();
-        let view = a.as_array();
-        let mview = mask.as_ref().map(|m| m.as_array());
-        if validate {
-            validate_reject_inputs(view.shape(), mview.as_ref().map(|m| m.shape()))?;
-        }
-        let out = k_sigclip_median::<f64>(&view, mview.as_ref(), &params);
-        Ok(out.into_pyarray(py).into_any())
-    } else {
-        Err(PyTypeError::new_err(
-            "arr must be a 3-D float32 or float64 NumPy array",
-        ))
-    }
-}
-
 fn parse_cenfunc(s: &str) -> PyResult<CenFunc> {
     CenFunc::parse(s).ok_or_else(|| PyValueError::new_err(format!("unknown cenfunc: {s}")))
 }
 
 fn parse_clip_center(s: &str) -> PyResult<ClipCenter> {
     ClipCenter::parse(s).ok_or_else(|| PyValueError::new_err(format!("unknown clip_cen: {s}")))
-}
-
-fn parse_stdfunc(s: &str) -> PyResult<StdFunc> {
-    StdFunc::parse(s).ok_or_else(|| PyValueError::new_err(format!("unknown stdfunc: {s}")))
 }
 
 fn validate_sigma_thresholds(sigma_lower: f64, sigma_upper: f64) -> PyResult<()> {
@@ -297,41 +181,6 @@ fn validate_sigma_thresholds(sigma_lower: f64, sigma_upper: f64) -> PyResult<()>
             "sigma thresholds must be finite and non-negative",
         ))
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn make_sigclip_params(
-    n: usize,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-) -> PyResult<SigClipParams> {
-    validate_sigma_thresholds(sigma_lower, sigma_upper)?;
-    Ok(SigClipParams {
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej: maxrej.unwrap_or(n),
-        cenfunc: parse_cenfunc(cenfunc)?,
-        clip_cen: parse_clip_center(clip_cen)?,
-        stdfunc: parse_stdfunc(stdfunc)?,
-        revert_on_nkeep,
-        ccdclip: false,
-        rdnoise_ref: 0.0,
-        snoise_ref: 0.0,
-        scales: Vec::new(),
-        zeros: Vec::new(),
-        gain_ref: 1.0,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -400,115 +249,6 @@ fn make_ccdclip_params(
 }
 
 // ---- public PyO3 functions ---------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    arr,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyTuple>> {
-    let n = stack_size(arr)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    values,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_1d<'py>(
-    py: Python<'py>,
-    values: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray1<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyTuple>> {
-    let n = values_len_1d(values)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    dispatch_rejection_1d(
-        py,
-        values,
-        mask,
-        |v, m| k_sigclip_1d(v, m, &params),
-        |v, m| k_sigclip_1d(v, m, &params),
-        validate,
-    )
-}
 
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
@@ -659,57 +399,6 @@ fn ccdclip_1d<'py>(
     maxrej = None,
     cenfunc = "median",
     clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_restored_flags<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let n = stack_size(arr)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_restored_flags_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    arr,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
     revert_on_nkeep = true,
     rdnoise_ref = 0.0,
     snoise_ref = 0.0,
@@ -758,322 +447,6 @@ fn ccdclip_restored_flags<'py>(
         validate,
     )?;
     run_sigclip_restored_flags_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    arr,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_mask<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let n = stack_size(arr)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_mask_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    values,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_mask_1d<'py>(
-    py: Python<'py>,
-    values: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray1<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let n = values_len_1d(values)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_mask_1d_kind(py, values, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    arr,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_mean<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let n = stack_size(arr)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_mean_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    values,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_mean_1d<'py>(
-    values: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray1<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<f64> {
-    let n = values_len_1d(values)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    dispatch_rejection_combine_1d(
-        values,
-        mask,
-        |v, m| k_sigclip_mean_1d(v, m, &params),
-        |v, m| k_sigclip_mean_1d(v, m, &params),
-        validate,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    arr,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_median<'py>(
-    py: Python<'py>,
-    arr: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray3<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<Bound<'py, PyAny>> {
-    let n = stack_size(arr)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    run_sigclip_median_kind(py, arr, mask, params, validate)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[pyfunction]
-#[pyo3(signature = (
-    values,
-    *,
-    mask = None,
-    sigma_lower = 3.0,
-    sigma_upper = 3.0,
-    maxiters = 5,
-    ddof = 0,
-    nkeep = 1,
-    maxrej = None,
-    cenfunc = "median",
-    clip_cen = "mean",
-    stdfunc = "std",
-    revert_on_nkeep = true,
-    validate = true,
-))]
-fn sigclip_median_1d<'py>(
-    values: &Bound<'py, PyAny>,
-    mask: Option<PyReadonlyArray1<'py, bool>>,
-    sigma_lower: f64,
-    sigma_upper: f64,
-    maxiters: usize,
-    ddof: usize,
-    nkeep: usize,
-    maxrej: Option<usize>,
-    cenfunc: &str,
-    clip_cen: &str,
-    stdfunc: &str,
-    revert_on_nkeep: bool,
-    validate: bool,
-) -> PyResult<f64> {
-    let n = values_len_1d(values)?;
-    let params = make_sigclip_params(
-        n,
-        sigma_lower,
-        sigma_upper,
-        maxiters,
-        ddof,
-        nkeep,
-        maxrej,
-        cenfunc,
-        clip_cen,
-        stdfunc,
-        revert_on_nkeep,
-    )?;
-    dispatch_rejection_combine_1d(
-        values,
-        mask,
-        |v, m| k_sigclip_median_1d(v, m, &params),
-        |v, m| k_sigclip_median_1d(v, m, &params),
-        validate,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2167,17 +1540,6 @@ fn pclip_median_1d<'py>(
         |v, m| k_pclip_median_1d(v, m, pclip, sigma_lower, sigma_upper, nkeep),
         validate,
     )
-}
-
-#[pyfunction]
-#[pyo3(signature = (mask, grow))]
-fn grow_mask<'py>(
-    py: Python<'py>,
-    mask: PyReadonlyArrayDyn<'py, bool>,
-    grow: f64,
-) -> PyResult<Bound<'py, PyAny>> {
-    let out = k_grow_mask(&mask.as_array(), grow).map_err(PyValueError::new_err)?;
-    Ok(out.into_pyarray(py).into_any())
 }
 
 // ---- shared dtype dispatch for the non-iterative rejections ------------------------

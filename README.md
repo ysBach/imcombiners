@@ -6,8 +6,8 @@
 </p>
 
 
-`imcombiners` combines astronomical image stacks. Pure reductions and generic
-sigma clipping use the companion [`reducers`][package-reducers] package;
+`imcombiners` combines astronomical image stacks. Pure reductions, generic
+sigma clipping, and mask growth use [`reducers`][package-reducers];
 imcombiners provides the image workflow, CCD noise model, and IRAF rejection
 rules. Stack reductions and built-in zero/scale statistics skip both `NaN`
 and `inf`.
@@ -17,8 +17,11 @@ GitHub: https://github.com/ysBach/imcombiners
 
 The package started as a tool for the main developer(@ysBach)'s reduction tools ([ysfitsutilpy](https://github.com/ysBach/ysfitsutilpy)). It is a result of their graduate school life, TA experience (2016-2023), and astropy image combination TF experience (2020). After years of use & trial using `numba`, I finally rewrote the core in Rust for better speed, reliability, and maintainability.
 
-Now it targets a modern Python API around Rust kernels, with IRAF `IMCOMBINE` compatibility but with **better speed & API**.
-Tests and benchmark material compare supported paths against IRAF, Astropy/NumPy, `ccdproc`, and `bottleneck` where appropriate. On a personal laptop (Apple M4 Pro), I experience a factor of few speedup over IRAF and dozens times over Python-based tools (astropy/ccdproc/bottleneck) for typical use cases. See the Documentation.
+The Python API supports IRAF `IMCOMBINE` compatibility modes around Rust kernels.
+Tests and benchmarks compare supported paths against IRAF, Astropy/NumPy,
+`ccdproc`, and `bottleneck`. See the [recorded results and environment](https://ysbach.github.io/imcombiners/performance/image-benchmarks.html)
+for operation-specific timings. Those results describe their recorded builds;
+rerun the benchmarks to measure this checkout.
 
 
 ## First Look
@@ -80,11 +83,9 @@ OR
 uv pip install -e .
 ```
 
-**Development checkout:** the shared sigma-clipping API currently comes from
-the sibling `../reducers` source tree. A release containing that API has not
-yet been selected. Publishing this migration requires releasing reducers and
-updating imcombiners' dependency declarations. See the
-[migration notes](docs/shared-sigma-clipping.md) for behavior changes.
+Source development uses a sibling `../reducers` checkout at version 0.4.x.
+Python requires `reducers>=0.4.0`. See [numerical behavior](docs/shared-sigma-clipping.md) for finite-only
+statistics, clipping defaults, and mask growth.
 
 For Rust crate use:
 

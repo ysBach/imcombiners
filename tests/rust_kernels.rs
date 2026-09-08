@@ -3,10 +3,11 @@
 use _core::kernel::combine::{
     combine_axis0, lmedian_axis0_ord, percentiles_axis0, variance_mean_axis0, CombineKind,
 };
+use _core::kernel::mask::grow_mask;
 use _core::kernel::reject::{
     sigclip, sigclip_mask, sigclip_mean, CenFunc, ClipCenter, SigClipParams, StdFunc,
 };
-use ndarray::Array3;
+use ndarray::{Array3, ArrayD, IxDyn};
 
 #[test]
 fn combine_axis0_uses_finite_only_semantics_for_f32_and_f64() {
@@ -261,4 +262,31 @@ fn sigclip_preserves_masks_across_columns_and_matches_fused_combine() {
 
     check_dtype!(f32);
     check_dtype!(f64);
+}
+
+#[test]
+fn grow_mask_preserves_spatial_geometry_and_separate_frames() {
+    let mut mask = ArrayD::from_elem(IxDyn(&[2, 3, 3, 3]), false);
+    mask[IxDyn(&[0, 1, 1, 1])] = true;
+    let grown = grow_mask(&mask.view(), 1.0).unwrap();
+    assert_eq!(grown.shape(), mask.shape());
+    assert!(grown.is_standard_layout());
+    for (index, &value) in grown.indexed_iter() {
+        let distance = (1..4)
+            .map(|axis| (index[axis] as i32 - 1).pow(2))
+            .sum::<i32>();
+        assert_eq!(value, index[0] == 0 && distance <= 1);
+    }
+}
+
+#[test]
+fn grow_mask_rejects_fortran_order_views() {
+    let mask = Array3::from_elem((2, 2, 2), false);
+    let fortran = mask.view().permuted_axes([2, 1, 0]).into_dyn();
+    assert!(fortran.as_slice_memory_order().is_some());
+    assert!(!fortran.is_standard_layout());
+    assert_eq!(
+        grow_mask(&fortran, 1.0).unwrap_err(),
+        "grow mask must be C-contiguous"
+    );
 }

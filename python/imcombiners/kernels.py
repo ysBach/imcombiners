@@ -36,6 +36,7 @@ from collections.abc import Callable
 import numpy as np
 import numpy.typing as npt
 import reducers as rd
+from reducers import grow_mask
 
 from . import _core, _doc
 from ._typing import RejectionResult
@@ -79,46 +80,6 @@ __all__ = [
     "pclip_combine_1d",
     "grow_mask",
 ]
-
-
-def grow_mask(mask: np.ndarray, grow: float, *, validate: bool = True) -> np.ndarray:
-    """Dilate a stack mask over spatial axes by an exact Euclidean radius.
-
-    Axis 0 is the stack axis and is never grown across. For each input plane,
-    every `True` sample marks all spatial samples whose integer-grid Euclidean
-    distance is less than or equal to `grow`.
-
-    Parameters
-    ----------
-    mask : ndarray of bool, shape (N, *spatial)
-        Rejection mask to grow. `True` values are expanded within each plane.
-    grow : float
-        Non-negative radius in pixels. `0` returns an unchanged copy. Values
-        below `1` grow no additional integer-grid samples.
-    validate : bool, optional
-        If `True`, validate dimensionality, dtype, finiteness, and contiguity
-        before entering the Rust kernel. If `False`, callers must provide a
-        C-contiguous boolean array with at least two dimensions and a finite
-        non-negative radius.
-
-    Returns
-    -------
-    grown : ndarray of bool, shape (N, *spatial)
-        Grown mask with the same shape as `mask`.
-    """
-    if validate:
-        grow = float(grow)
-        if not np.isfinite(grow) or grow < 0.0:
-            raise ValueError("grow must be a finite non-negative radius")
-        mask = np.asarray(mask)
-        if mask.ndim < 2:
-            raise ValueError(
-                f"grow mask must have shape (N, *spatial); got {mask.shape}"
-            )
-        if mask.dtype != np.bool_:
-            raise TypeError(f"grow mask must have dtype bool; got {mask.dtype}")
-        mask = np.ascontiguousarray(mask)
-    return _core.grow_mask(mask, grow)
 
 
 def _grow_rejection_mask(
@@ -308,30 +269,27 @@ def sigclip(
     grow: float | None = None,
     validate: bool = True,
 ) -> RejectionResult:
-    """Sigma-clipping rejection."""
+    """Sigma-clipping rejection with imcombiners survivor defaults."""
     orig_shape = arr.shape
-    trailing = arr.shape[1:]
     if validate:
         arr = validate_stack(arr)
         if mask is not None and mask.shape != arr.shape and mask.shape == orig_shape:
             mask = mask.reshape(arr.shape)
         mask = validate_mask(mask, arr.shape)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    mask_rej, std, low, upp, nit, output_flags = _core.sigclip(
+    trailing = orig_shape[1:]
+    mask_rej, std, low, upp, nit, output_flags = rd.sigclip(
         arr,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
-        validate=bool(validate),
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=validate,
     )
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
@@ -365,24 +323,19 @@ def sigclip_1d(
 ) -> tuple[np.ndarray, object, object, object, object, object]:
     """Sigma-clipping rejection for a 1-D value vector."""
     values, mask = _prepare_1d_rejection_inputs(values, mask, validate=validate)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    return _rejection_1d_result(
-        _core.sigclip_1d(
-            values,
-            mask=mask,
-            sigma_lower=sigma_lower,
-            sigma_upper=sigma_upper,
-            maxiters=int(maxiters),
-            ddof=int(ddof),
-            nkeep=int(nkeep),
-            maxrej=maxrej,
-            cenfunc=str(cenfunc),
-            clip_cen=str(_clip_cen),
-            stdfunc=str(stdfunc),
-            revert_on_nkeep=bool(revert_on_nkeep),
-            validate=False,
-        )
+    return rd.sigclip_1d(
+        values,
+        mask=mask,
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
+        maxrej=maxrej,
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=False,
     )
 
 
@@ -409,22 +362,19 @@ def sigclip_mask(
         if mask is not None and mask.shape != arr.shape and mask.shape == orig_shape:
             mask = mask.reshape(arr.shape)
         mask = validate_mask(mask, arr.shape)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    mask_rej = _core.sigclip_mask(
+    mask_rej = rd.sigclip_mask(
         arr,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
-        validate=bool(validate),
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=validate,
     ).reshape(orig_shape)
     return _grow_rejection_mask_only(mask_rej, grow, validate=validate)
 
@@ -445,24 +395,20 @@ def sigclip_mask_1d(
     validate: bool = True,
 ) -> np.ndarray:
     """Return only the sigma-clipping rejection mask for a 1-D value vector."""
-    values = _prepare_1d_values(values, validate=validate)
-    mask = validate_mask(mask, values.shape)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    return _core.sigclip_mask_1d(
+    values, mask = _prepare_1d_rejection_inputs(values, mask, validate=validate)
+    return rd.sigclip_mask_1d(
         values,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
-        validate=bool(validate),
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=False,
     )
 
 
@@ -488,22 +434,19 @@ def _sigclip_restored_flags(
         if mask is not None and mask.shape != arr.shape and mask.shape == orig_shape:
             mask = mask.reshape(arr.shape)
         mask = validate_mask(mask, arr.shape)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    return _core.sigclip_restored_flags(
+    return rd.sigclip_restored_flags(
         arr,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
-        validate=bool(validate),
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=validate,
     ).reshape(orig_shape)
 
 
@@ -524,35 +467,27 @@ def sigclip_combine(
     validate: bool = True,
 ) -> np.ndarray:
     """Return an output-only sigma-clipped mean or median."""
-    cb = combine.lower()
-    if cb not in ("mean", "average", "avg", "median", "med"):
-        raise NotImplementedError("fused sigclip currently supports mean and median")
     orig_shape = arr.shape
-    trailing = orig_shape[1:]
     if validate:
         arr = validate_stack(arr)
         if mask is not None and mask.shape != arr.shape and mask.shape == orig_shape:
             mask = mask.reshape(arr.shape)
         mask = validate_mask(mask, arr.shape)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    kernel = _core.sigclip_median if cb in ("median", "med") else _core.sigclip_mean
-    out = kernel(
+    return rd.sigclip_combine(
         arr,
+        combine=combine,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
-        validate=bool(validate),
-    )
-    return out.reshape(trailing)
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
+        validate=validate,
+    ).reshape(orig_shape[1:])
 
 
 def sigclip_combine_1d(
@@ -572,28 +507,20 @@ def sigclip_combine_1d(
     validate: bool = True,
 ) -> object:
     """Return a 1-D sigma-clipped mean or median."""
-    cb = combine.lower()
-    if cb not in ("mean", "average", "avg", "median", "med"):
-        raise NotImplementedError("fused sigclip currently supports mean and median")
     values, mask = _prepare_1d_rejection_inputs(values, mask, validate=validate)
-    sigma_lower, sigma_upper = _sigma_pair(sigma)
-    _clip_cen = cenfunc if clip_cen is None else clip_cen
-    kernel = (
-        _core.sigclip_median_1d if cb in ("median", "med") else _core.sigclip_mean_1d
-    )
-    return kernel(
+    return rd.sigclip_combine_1d(
         values,
+        combine=combine,
         mask=mask,
-        sigma_lower=sigma_lower,
-        sigma_upper=sigma_upper,
-        maxiters=int(maxiters),
-        ddof=int(ddof),
-        nkeep=int(nkeep),
+        sigma=sigma,
+        maxiters=maxiters,
+        ddof=ddof,
+        nkeep=nkeep,
         maxrej=maxrej,
-        cenfunc=str(cenfunc),
-        clip_cen=str(_clip_cen),
-        stdfunc=str(stdfunc),
-        revert_on_nkeep=bool(revert_on_nkeep),
+        cenfunc=cenfunc,
+        clip_cen=clip_cen,
+        stdfunc=stdfunc,
+        revert_on_nkeep=revert_on_nkeep,
         validate=False,
     )
 

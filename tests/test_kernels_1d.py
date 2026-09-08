@@ -99,3 +99,19 @@ def test_1d_reject_combine_functions_match_stack_kernels(name, stack_name, kwarg
 
     np.testing.assert_allclose(out, expected[0, 0], rtol=1e-6)
     assert np.isscalar(out)
+
+
+@pytest.mark.parametrize("dtype", [np.uint16, np.int32, np.float32, np.float64])
+def test_sigclip_1d_defaults_restore_an_iteration_that_rejects_all_samples(
+    dtype: np.dtype,
+) -> None:
+    values = np.array([0, 100], dtype=dtype)
+    kwargs = dict(sigma=0.1, maxiters=1)
+
+    mask, _, _, _, _, flags = imck.sigclip_1d(values, **kwargs)
+
+    np.testing.assert_array_equal(mask, [False, False])
+    assert flags & 4
+    np.testing.assert_array_equal(imck.sigclip_mask_1d(values, **kwargs), mask)
+    for combine in ("mean", "median"):
+        assert imck.sigclip_combine_1d(values, combine=combine, **kwargs) == 50

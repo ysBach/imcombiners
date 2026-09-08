@@ -55,9 +55,8 @@ def _sigclip_plane_stat(
 ) -> float:
     """Return sigma-clipped mean or median of a single image plane.
 
-    Uses the shared reducers engine through the 1-D rejection adapter. Samples
-    stay rejected across iterations; survivor rollback is disabled. Returns
-    `NaN` if no finite samples survive.
+    Uses `reducers.sigclip_combine_1d`. Samples stay rejected across iterations;
+    survivor rollback is disabled. Returns `NaN` if no finite samples survive.
 
     Parameters
     ----------
@@ -76,9 +75,6 @@ def _sigclip_plane_stat(
     ddof : int, optional
         Delta degrees of freedom for the standard deviation.
     """
-    # Import at call time: kernels uses this module for input validation.
-    from .kernels import sigclip_combine_1d
-
     maxiters = int(maxiters)
     ddof = int(ddof)
     if maxiters < 0:
@@ -89,7 +85,7 @@ def _sigclip_plane_stat(
     if data.size == 0:
         return float("nan")
     return float(
-        sigclip_combine_1d(
+        rd.sigclip_combine_1d(
             data,
             combine=stat,
             sigma=sigma,

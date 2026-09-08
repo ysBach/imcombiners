@@ -399,8 +399,8 @@ def print_results(
         assert best is not None
         print(f"Recommended RAYON_NUM_THREADS={best.threads}")
         print(
-            "# Simple reducers follow reducers grain settings; rejection kernels "
-            "use imc's internal rejection-parallel policy."
+            "# Reductions and generic sigma clipping follow reducers grain settings; "
+            "CCD/IRAF rejection uses imc's internal parallel policy."
         )
         print("# You may copy it into your shell before starting Python:")
         print(f"export RAYON_NUM_THREADS={best.threads}")

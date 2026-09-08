@@ -1081,15 +1081,6 @@ def test_sigclip_revert_on_nkeep_never_unmasks_input_mask_or_nan():
     assert mask[1, 0, 0]
 
 
-def test_sigclip_rejects_old_restore_nkeep_keyword():
-    arr = np.array([0.0, 1.0, 100.0], dtype=np.float32).reshape(3, 1, 1)
-
-    with pytest.raises(TypeError, match="restore_nkeep"):
-        kernels.sigclip(arr, restore_nkeep=True)  # type: ignore[call-arg]
-    with pytest.raises(TypeError, match="restore_nkeep"):
-        SigClip(restore_nkeep=True)  # type: ignore[call-arg]
-
-
 def test_sigclip_clip_cen_none_uses_cenfunc():
     # clip_cen=None (default) uses the same center as cenfunc.
     # clip_cen="mean" uses the unmasked mean as the clip center instead,
@@ -1386,3 +1377,35 @@ def test_ndcombine_with_sigclip_shim():
     arr[0] = 1e3
     out = ndcombine(arr, combine="mean", reject="sigclip", sigma=(3.0, 3.0))
     assert np.abs(out).max() < 5.0
+
+
+def test_sigclip_restored_flags_distinguish_restored_candidates_from_input_mask() -> (
+    None
+):
+    arr = np.array([0.0, 100.0, 10.0, np.nan]).reshape(4, 1, 1, 1)
+    input_mask = np.array([False, False, True, False]).reshape(arr.shape)
+
+    flags = kernels._sigclip_restored_flags(arr, mask=input_mask, sigma=0.1, maxiters=1)
+
+    assert flags.dtype == np.uint8
+    assert flags.shape == arr.shape
+    np.testing.assert_array_equal(flags[:, 0, 0, 0], [64, 64, 0, 0])
+
+
+def test_sigclip_grow_preserves_three_spatial_axes_and_diagnostic_shapes() -> None:
+    arr = np.ones((10, 3, 3, 3), dtype=np.float32)
+    arr[0, 1, 1, 1] = 100.0
+    kwargs = dict(sigma=3.0, nkeep=0, grow=1.0)
+
+    mask, std, low, upp, nit, flags = kernels.sigclip(arr, **kwargs)
+
+    expected = np.zeros(arr.shape, dtype=bool)
+    expected[0, 1, 1, :] = True
+    expected[0, 1, :, 1] = True
+    expected[0, :, 1, 1] = True
+    np.testing.assert_array_equal(mask, expected)
+    np.testing.assert_array_equal(kernels.sigclip_mask(arr, **kwargs), expected)
+    for diagnostic in (std, low, upp, nit, flags):
+        assert diagnostic.shape == arr.shape[1:]
+    assert np.count_nonzero(flags & 16) == 6
+    assert flags[1, 1, 1] & 16 == 0

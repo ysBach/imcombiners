@@ -4,10 +4,12 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
 
 ## Unreleased
 
-* Delegate shared reductions and sigma clipping to `reducers`. For example,
-  `ndcombine(..., reject="sigclip")` previously ran a local clipping loop; it
-  now calls the shared engine with the same public rollback defaults. Stack
-  traversal, selected means/extrema, and the Rust `Float` trait are shared too.
+* Use `reducers>=0.4.0` for reductions, sigma clipping, and mask growth.
+  The previous Rust requirement rejected the 0.4 sibling checkout; it now
+  builds with it. `sigclip(...)` and `grow_mask(..., 1)` use reducers' Python
+  entry points instead of duplicate IMC bindings and growth code. IMC retains
+  `nkeep=1`, survivor rollback, and image diagnostics.
+  Generic sigma clipping now follows reducers' thread-grain settings.
 * Normalization `zero="mean"` on `[1, inf]` previously failed; it now gives `1`.
   `zero="median"` on `[1e308, 1e308]` previously overflowed and failed; it now
   gives `1e308`. Plain statistics skip both NaN and infinities through reducers.
@@ -15,16 +17,13 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
   with `sigma=(0.5, 1.5)`, `zero="sigclip_mean"` previously re-admitted `8` and
   returned `8`; it now returns `7`. Zero spread now runs the shared residual
   test instead of stopping early; floating-point underflow still applies.
-* Remove private `_core` reduction functions; replace `_core.combine(a, "mean")`
-  with `ndcombine(a, combine="mean")` or `reducers.nanmean(a, axis=0,
-  ignore_inf=True)`. Custom Rust element types now implement `reducers::Float`.
-  Rust stack adapters now reject Fortran-order views instead of misreading them.
 * Selected reductions now follow reducers' summation and tie conventions.
   For `[1e16, 1, -1e16, 1, 1]`, CCD mean with `maxiters=0` changes from `0.4` to
-  `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`. Boundary
-  decisions and signed-zero diagnostics can change. Python requires reducers
-  `>=0.3.2`; the Rust lockfile now matches the sibling source. Shared clipping
-  requires that unpublished source until a reducers release includes its API.
+  `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`.
+  Rust reduction and mask-growth adapters reject Fortran-order views instead
+  of misreading them.
+
+Documentation describes current behavior without upgrade instructions.
 
 ## [0.1.2] — 2026-09-06
 

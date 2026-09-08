@@ -1,69 +1,40 @@
-# Shared reductions and sigma clipping
+# Numerical behavior
 
-Generic reduction and sigma-clipping algorithms now live in `reducers`.
-`imcombiners` supplies image layout, masks, normalization, and domain-specific
-rejection rules.
+`imcombiners` uses `reducers` 0.4 for generic reductions, sigma clipping, and
+mask growth. IMC supplies image layout, normalization, pipeline diagnostics,
+and CCD, linear, minmax, and IRAF percentile rejection rules.
 
-| Operation | Implementation |
-|---|---|
-| Python stack reductions and plain built-in zero/scale statistics | Python `reducers`, with `ignore_inf=True` |
-| Public Rust stack reductions | `reducers::axis`, with `ScanPolicy::SkipNonFinite`; imcombiners adapts shapes and output dtypes |
-| Generic sigma clipping, including fused mean/median output | `reducers::sigma_clip`, with reusable per-worker storage |
-| CCD, linear, minmax, and IRAF percentile rejection | Local rejection rules; selected means, medians, and extrema use reducers primitives |
+## Statistics and normalization
 
-The former local median, paired variance/mean, and percentile traversal loops
-are removed. Their scheduling follows reducers. Rejection still schedules
-image pixels in imcombiners; the shared sigma-clipping engine is serial within
-each pixel. No imcombiners stack-reduction crossover threshold remains.
+Stack reductions and built-in zero/scale statistics skip both `NaN` and
+infinities. For example, `scale="mean"` with `scale_to_0th=False` resolves
+`[1, inf, 3]` to `2`. Floating-point summation follows reducers' conventions.
 
-## Clipping contract
+Sigma-clipped normalization flattens each plane to `float64` samples and calls
+reducers with `nkeep=0` and rollback disabled. Rejections accumulate across
+iterations. No finite survivors produces `NaN`, which normalization validation
+rejects. Extreme residual squares can overflow or underflow.
 
-The Rust adapter maps `SigClipParams` to `reducers::sigma_clip::Params` without
-changing the sample dtype. It passes the resolved `clip_cen` explicitly and
-preserves imcombiners' survivor-limit settings. Each worker owns a reusable
-`reducers::sigma_clip::Workspace`. Generic fused calls request the final mean
-or median from the shared engine. CCD calls apply their local mask and reduce
-the surviving source values through reducers primitives.
+## Sigma clipping and mask growth
 
-Clipping remains cumulative: an earlier rejection stays rejected. A violated
-`nkeep` or `maxrej` limit restores only that iteration. Masks and nonfinite
-samples remain excluded. MAD uses exactly `1.4826` and ignores `ddof`;
-threshold equality survives. Diagnostics retain the last valid attempted
-spread, which may precede a rollback.
+IMC image clipping defaults to `nkeep=1` with survivor rollback enabled.
+An earlier rejection stays rejected; a violated survivor limit restores only
+the current iteration. Input masks and nonfinite samples remain excluded.
+Values exactly on a threshold survive. MAD uses `1.4826` and ignores `ddof`.
+Diagnostics retain the last valid attempted spread, including a rolled-back
+iteration.
 
-Mean-centered spread uses reducers' paired variance/mean calculation. The
-shared clipping engine retains sequential `f64` sums for other-center spread
-and its final mean. Local CCD/linear centers and rank-rejection final means
-now use reducers' mean primitive. Different summation order can change low
-bits and threshold-boundary decisions; this migration does not promise
-bitwise identity. Extreme residual squares can still overflow or underflow.
+Mask growth uses an exact Euclidean radius within each image. Axis 0 is the
+stack axis and never grows across images. A zero radius returns a copy;
+a radius below one adds no integer-grid neighbors.
 
-## Compatibility changes
+## Implementation and measurements
 
-Built-in normalization statistics now skip infinities. For a plane containing
-`[1, inf, 3]`, `scale="mean"` with `scale_to_0th=False` previously produced an
-invalid infinite scale; it now resolves to `2`.
+Python reductions, generic sigma clipping, and mask growth call the reducers
+extension. CCD and IRAF-specific rejection use IMC's extension. Each extension
+owns its Rayon runtime. Public Rust adapters provide ndarray layout and output
+conversion around reducers' kernels.
 
-Sigma-clipped normalization uses the shared 1-D engine on `float64` samples,
-with `nkeep=0` and rollback disabled. Previously its separate Python loop
-could admit an earlier outlier again when thresholds moved; now it stays
-excluded. Zero spread no longer stops clipping by itself: the shared squared
-threshold rule applies, subject to floating-point underflow. No survivors
-produces `NaN`, which normalization validation rejects.
-
-The Rust `Float` trait is re-exported from reducers. `f32` and `f64` remain
-supported; custom element types must satisfy reducers' trait requirements.
-Invalid sigma multipliers from direct Rust callers produce a panic through
-imcombiners' infallible API; the Python boundary reports a validation error.
-
-## Dependency and measurements
-
-The shared clipping API currently comes from an unpublished sibling
-`../reducers` checkout. Its release version is not yet selected. Publish that
-API and update the dependency declarations before publishing imcombiners.
-Python reducers and the Rust crate embedded in imcombiners are separate build
-artifacts; record both versions when validating a release.
-
-The recorded 2026-09-06 benchmark tables predate this migration. Consolidation
-changes scheduling and allocation, so those timings do not establish the
-performance of the new paths.
+Record both Python package versions and compiled Rust dependency provenance
+when benchmarking. The 2026-09-06 timing tables describe their recorded builds;
+they do not measure the current checkout.
