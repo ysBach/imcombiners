@@ -40,6 +40,15 @@ def collect_environment(packages: Iterable[str] = DEFAULT_PACKAGES) -> dict[str,
         "Logical CPUs": "unknown" if logical_cpus is None else str(logical_cpus),
     }
     rows.update({name: package_version(name) for name in packages})
+    for name in (
+        "RAYON_NUM_THREADS",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    ):
+        rows[name] = os.environ.get(name, "unset")
     try:
         from imcombiners import _core
     except ImportError:

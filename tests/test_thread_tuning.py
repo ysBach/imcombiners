@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 import reducers as rd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,54 @@ sys.path.insert(0, str(ROOT))
 import imcombiners as imc  # noqa: E402
 
 from benchmarks import benchmark_threads as bt  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "bad_result", [np.zeros((8, 8)), np.ones((8, 1)), np.full((8, 8), np.nan)]
+)
+def test_thread_worker_rejects_wrong_results_before_timing(
+    monkeypatch: pytest.MonkeyPatch, bad_result: np.ndarray
+) -> None:
+    args = bt.parse_args(
+        ["--worker", "--op", "mean", "--n", "5", "--height", "8", "--width", "8"]
+    )
+    monkeypatch.setattr(bt, "run_operation", lambda stack, op: bad_result)
+
+    with pytest.raises(AssertionError):
+        bt.worker_main(args)
+
+
+@pytest.mark.parametrize("op", bt.OPS)
+@pytest.mark.parametrize("dtype", bt.DTYPES)
+@pytest.mark.parametrize("n", [5, 31])
+def test_thread_worker_validates_supported_workloads(
+    op: str, dtype: str, n: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if op.startswith("sigclip"):
+        pytest.importorskip("astropy.stats")
+    args = bt.parse_args(
+        [
+            "--worker",
+            "--op",
+            op,
+            "--dtype",
+            dtype,
+            "--n",
+            str(n),
+            "--height",
+            "8",
+            "--width",
+            "8",
+            "--repeats",
+            "1",
+            "--warmups",
+            "0",
+        ]
+    )
+
+    bt.worker_main(args)
+
+    assert bt._json_from_stdout(capsys.readouterr().out)["median_ms"] > 0
 
 
 def test_candidate_threads_start_at_two_when_serial_baseline_exists():

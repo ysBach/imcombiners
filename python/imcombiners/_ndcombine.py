@@ -69,7 +69,7 @@ def _apply_zero_scale(
             else None,
             validate=validate,
         )
-        out = (out if copied else arr.copy()) / s
+        out = out / s
         copied = True
     return (
         out if copied else arr.copy(),

@@ -30,6 +30,108 @@ def _load_benchmark_combine():
 bench = _load_benchmark_combine()
 
 
+@pytest.mark.parametrize(
+    ("candidate", "reference"),
+    [
+        ([np.nan], [1.0]),
+        ([1.0], [np.nan]),
+        ([np.inf], [-np.inf]),
+        ([np.inf], [1.0]),
+        ([1.0], [-np.inf]),
+    ],
+)
+def test_benchmark_rejects_nonfinite_mismatches(
+    candidate: list[float], reference: list[float]
+) -> None:
+    with pytest.raises(AssertionError):
+        bench.assert_matches(
+            "candidate",
+            np.array(candidate),
+            np.array(reference),
+            rtol=1e-5,
+            atol=1e-4,
+            max_frac_bad=1e-5,
+        )
+
+
+def test_benchmark_counts_matching_nonfinite_outputs_as_equal() -> None:
+    values = np.array([np.nan, np.inf, -np.inf, 1.0])
+    assert bench.summarize_difference(values, values, rtol=1e-5, atol=1e-4) == (
+        0.0,
+        0.0,
+        0.0,
+    )
+
+
+def test_benchmark_rejects_broadcastable_output_shapes() -> None:
+    with pytest.raises(AssertionError, match="shape"):
+        bench.assert_matches(
+            "candidate",
+            np.ones((2, 1)),
+            np.ones((2, 2)),
+            rtol=1e-5,
+            atol=1e-4,
+            max_frac_bad=1e-5,
+        )
+
+
+def test_nonfinite_mismatch_cannot_use_finite_tolerance_budget() -> None:
+    candidate = np.ones(10)
+    candidate[0] = np.nan
+    with pytest.raises(AssertionError):
+        bench.assert_matches(
+            "candidate",
+            candidate,
+            np.ones(10),
+            rtol=1e-5,
+            atol=1e-4,
+            max_frac_bad=0.2,
+        )
+
+
+def test_finite_mismatch_uses_declared_tolerance_budget() -> None:
+    candidate = np.ones(10)
+    candidate[0] = 2.0
+    kwargs = dict(rtol=1e-5, atol=1e-4)
+
+    bench.assert_matches(
+        "candidate", candidate, np.ones(10), max_frac_bad=0.1, **kwargs
+    )
+    with pytest.raises(AssertionError):
+        bench.assert_matches(
+            "candidate", candidate, np.ones(10), max_frac_bad=0.05, **kwargs
+        )
+
+
+def test_iraf_table_identifies_each_case_variant() -> None:
+    pytest.importorskip("fitsio")
+    from benchmarks.IRAF.scripts import benchmark_iraf
+
+    report = benchmark_iraf._markdown_case_table(
+        [
+            {
+                "op": "ccdclip_mean",
+                "dtype": "float32",
+                "n": 7,
+                "variant": "scaled",
+                "imc_median_s": 0.01,
+                "iraf_median_s": 0.02,
+            },
+        ]
+    )
+    assert "variant" in report
+    assert "scaled" in report
+    assert "2.0x" in report
+
+
+@pytest.mark.parametrize(("iraf_s", "imc_s"), [(0.0, 0.01), (0.02, 0.0), (-0.01, 0.01)])
+def test_iraf_speed_ratio_requires_positive_times(iraf_s: float, imc_s: float) -> None:
+    pytest.importorskip("fitsio")
+    from benchmarks.IRAF.scripts import benchmark_iraf
+
+    assert benchmark_iraf._ratio(iraf_s, imc_s) is None
+
+
 def test_format_environment_markdown_includes_versions_and_kernel():
     report = _environment.format_environment_markdown(
         {
@@ -46,6 +148,16 @@ def test_format_environment_markdown_includes_versions_and_kernel():
     assert "| Python | 3.13.0 |" in report
     assert "| Kernel/OS | macOS-26.4.1-arm64 |" in report
     assert "| bottleneck | 1.6.0 |" in report
+
+
+def test_environment_records_thread_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAYON_NUM_THREADS", "3")
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+
+    environment = _environment.collect_environment()
+
+    assert environment["RAYON_NUM_THREADS"] == "3"
+    assert environment["OMP_NUM_THREADS"] == "unset"
 
 
 def test_environment_distinguishes_compiled_and_python_reducers(

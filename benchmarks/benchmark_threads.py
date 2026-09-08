@@ -65,8 +65,8 @@ def candidate_threads(
     """Return a default thread sweep for this machine.
 
     For machines with at least 2 and at most ``_DENSE_SWEEP_MAX`` logical CPUs
-    every integer from 2 to ``ncpu`` is tested.  The forced serial baseline
-    already covers the non-parallel case, so one-thread Rayon is kept out of
+    every integer from 2 to ``ncpu`` is tested.  The one-thread baseline
+    already covers the single-thread case, so one-thread Rayon is kept out of
     the default sweep unless users request it explicitly with ``--threads``.
 
     For larger machines, return no implicit candidates unless
@@ -200,6 +200,39 @@ def run_operation(stack: np.ndarray, op: str) -> np.ndarray:
 def worker_main(args: argparse.Namespace) -> None:
     """Run one timing worker and print JSON for the parent process."""
     stack = make_stack(args.n, args.height, args.width, args.dtype)
+
+    reference_stack = stack
+    if args.op.startswith("sigclip"):
+        from astropy.stats import sigma_clip
+
+        reference_stack = sigma_clip(
+            stack,
+            sigma=3.0,
+            maxiters=5,
+            cenfunc="median",
+            stdfunc="std",
+            axis=0,
+            masked=False,
+            copy=True,
+        )
+    reference = (
+        np.nanmean(reference_stack, axis=0)
+        if args.op.endswith("mean")
+        else np.nanmedian(reference_stack, axis=0)
+    )
+    candidate = run_operation(stack, args.op)
+    if candidate.shape != reference.shape:
+        raise AssertionError(
+            f"thread candidate shape {candidate.shape} != {reference.shape}"
+        )
+    np.testing.assert_allclose(
+        candidate,
+        reference,
+        rtol=1e-5,
+        atol=1e-4,
+        err_msg="thread candidate differs from NumPy/Astropy before timing",
+    )
+    del candidate, reference, reference_stack
 
     for _ in range(args.warmups):
         result = run_operation(stack, args.op)
@@ -407,9 +440,7 @@ def print_results(
     print()
     print(
         "# Exact numbers can vary with op, dtype, image count, "
-        "shape, CPU allocation, memory bandwidth, and machine load.\n"
-        "# For example, (5, 64, 128) results in best threads=5 while "
-        "(31, 512, 512) can result in 12 on the same machine."
+        "shape, CPU allocation, memory bandwidth, and machine load."
     )
     print("\n# You may also inspect reducers' active settings inside Python:")
     print("import reducers as rd")
@@ -502,12 +533,15 @@ def main() -> None:
             "node where os.cpu_count() may not match your allocation."
         )
         print("Pass --threads with allocation-aware candidates, for example:")
-        print("  uv run python benchmarks/benchmark_threads.py --threads 8 16 32")
+        print(
+            "  uv run --extra bench python benchmarks/benchmark_threads.py "
+            "--threads 8 16 32"
+        )
         ncpu = args.max_threads or (os.cpu_count() or 1)
         if ncpu > 3:
             print(
-                f"  uv run python benchmarks/benchmark_threads.py --threads "
-                f"2 {max(2, ncpu - 2)} {ncpu}"
+                "  uv run --extra bench python benchmarks/benchmark_threads.py "
+                f"--threads 2 {max(2, ncpu - 2)} {ncpu}"
             )
         print(
             "Or pass --force-large-sweep/--force-test to run the sparse default sweep."

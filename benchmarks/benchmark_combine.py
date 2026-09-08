@@ -1,4 +1,4 @@
-"""Benchmark imcombiners against Astropy (with bottleneck) and ccdproc.
+"""Benchmark imcombiners against NumPy/Astropy and ccdproc.
 
 The benchmark validates numerical agreement before reporting timings.  It uses
 deterministic fake image stacks with shape ``(N, 512, 512)`` by default.
@@ -26,8 +26,8 @@ Rows
     floating workspace and disable validation. Integer stacks follow the same
     workspace policy as the public API: `uint8`, `uint16`, and `int16` use
     `float32`; `int32` uses `float64`. Simple generic mean/median rows use the
-    optimized imcombiners stack dispatcher; rejection rows use imcombiners
-    fused output-only kernels when available.
+    reducers directly; rejection rows use the imcombiners fused sigma-clipping
+    adapter.
 """
 
 from __future__ import annotations
@@ -329,12 +329,27 @@ def summarize_difference(
     candidate: np.ndarray, reference: np.ndarray, *, rtol: float, atol: float
 ) -> tuple[float, float, float]:
     """Return max abs, median abs, and fraction above tolerance."""
-    diff = np.abs(candidate.astype(np.float64) - reference.astype(np.float64))
-    tol = atol + rtol * np.abs(reference.astype(np.float64))
+    if candidate.shape != reference.shape:
+        raise AssertionError(
+            f"output shape mismatch: {candidate.shape} != {reference.shape}"
+        )
+    finite = np.isfinite(candidate) & np.isfinite(reference)
+    same_nonfinite = (np.isnan(candidate) & np.isnan(reference)) | (
+        ~finite & (candidate == reference)
+    )
+    diff = np.full(reference.shape, np.inf, dtype=np.float64)
+    diff[same_nonfinite] = 0.0
+    diff[finite] = np.abs(
+        candidate[finite].astype(np.float64) - reference[finite].astype(np.float64)
+    )
+    close = same_nonfinite.copy()
+    close[finite] = diff[finite] <= atol + rtol * np.abs(
+        reference[finite].astype(np.float64)
+    )
     return (
-        float(np.nanmax(diff)),
-        float(np.nanmedian(diff)),
-        float(np.count_nonzero(diff > tol) / diff.size),
+        float(np.max(diff)),
+        float(np.median(diff)),
+        float(np.count_nonzero(~close) / diff.size),
     )
 
 
@@ -347,16 +362,23 @@ def assert_matches(
     atol: float,
     max_frac_bad: float,
 ) -> None:
-    """Fail on systematic mismatch, allowing rare threshold-boundary pixels."""
+    """Allow rare finite differences; reject shape and nonfinite mismatches."""
     max_abs, median_abs, frac_bad = summarize_difference(
         candidate, reference, rtol=rtol, atol=atol
     )
-    if frac_bad <= max_frac_bad:
+    same_nonfinite = (np.isnan(candidate) & np.isnan(reference)) | (
+        candidate == reference
+    )
+    nonfinite_mismatch = (
+        ~(np.isfinite(candidate) & np.isfinite(reference)) & ~same_nonfinite
+    )
+    if frac_bad <= max_frac_bad and not np.any(nonfinite_mismatch):
         return
     raise AssertionError(
         f"{name} differs from reference: max_abs={max_abs:.6g}, "
         f"median_abs={median_abs:.6g}, "
-        f"frac_bad={frac_bad:.6g} > {max_frac_bad:.6g}"
+        f"frac_bad={frac_bad:.6g}, allowed={max_frac_bad:.6g}, "
+        f"nonfinite_mismatches={np.count_nonzero(nonfinite_mismatch)}"
     )
 
 
@@ -448,7 +470,7 @@ def parse_args() -> argparse.Namespace:
 
 
 _SIGCLIP_NOTE = (
-    '`sigma=(3, 3)`, `maxiters=5`, `ddof=0`, `cenfunc="median"`, '
+    '`sigma=(3, 3)`, `maxiters=5`, `ddof=0`, `nkeep=0`, `cenfunc="median"`, '
     '`clip_cen="mean"`. ccdproc uses `maxiters=1` †.'
 )
 
@@ -459,11 +481,11 @@ _COL_HEADERS = [
     "imc",
     "imc_chain",
     "imc_opt",
-    "ap_bn",
+    "np_ap",
     "ccdproc",
     "imc/opt",
     "chain/opt",
-    "ap/opt",
+    "np_ap/opt",
     "ccd/opt",
 ]
 # "<" = left-aligned, ">" = right-aligned (GFM convention)
@@ -581,21 +603,29 @@ def main() -> None:
     ]
 
     print("# imcombiners dtype/combination benchmark")
-    print("# Reference: NumPy mean/median and Astropy sigma_clip+bottleneck combine.")
+    print("# Reference: NumPy nanmean/nanmedian and Astropy sigma_clip.")
     print("# ccdproc differences are informational and are not used as parity gates.")
     print("# imc is the normal public one-shot Combiner path on the original dtype.")
     print("# imc_chain is the stateful Combiner reject/combine path.")
     print(
         "# imc_opt is a prepared contiguous workspace with validation disabled, "
-        "using imc stack dispatch for simple reductions and fused imc kernels "
-        "where available."
+        "using reducers for simple reductions and the fused imc sigma-clipping "
+        "adapter."
     )
     print(
-        "# Sigma clipping: sigma=(3, 3), maxiters=5, ddof=0, "
+        "# Sigma clipping: sigma=(3, 3), maxiters=5, ddof=0, nkeep=0, "
         'cenfunc="median", clip_cen="mean".'
     )
     print("# ccdproc Combiner.sigma_clipping uses its public default maxiters=1.")
     print(f"# Masked cases use a random {MASK_FRAC:.0%} pixel mask per frame.")
+    print(
+        f"# shape=({args.height}, {args.width}), "
+        f"repeats={args.repeats}, warmups={args.warmups}"
+    )
+    print(
+        f"# Validation: rtol={args.rtol:g}, atol={args.atol:g}, "
+        f"max_frac_bad={args.max_frac_bad:g}."
+    )
     print()
     print(format_environment_markdown())
 

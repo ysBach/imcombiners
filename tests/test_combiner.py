@@ -779,3 +779,61 @@ def test_ccdclip_apply_passes_gain_without_python_predivide(monkeypatch):
     assert called["same_object"] is True
     assert called["gain"] == 2.0
     np.testing.assert_array_equal(called["values"], arr)
+
+
+@pytest.mark.parametrize("route", ["ndcombine", "inline", "chained"])
+@pytest.mark.parametrize(
+    ("dtype", "expected_dtype"),
+    [
+        ("uint16", "float32"),
+        ("int32", "float64"),
+        ("float32", "float32"),
+        ("float64", "float64"),
+    ],
+)
+@pytest.mark.parametrize("readonly", [False, True])
+@pytest.mark.parametrize("noncontiguous", [False, True])
+@pytest.mark.parametrize("zero", [None, [1.0, 2.0, 3.0]])
+def test_normalization_preserves_input_mask_and_dtype(
+    route: str,
+    dtype: str,
+    expected_dtype: str,
+    readonly: bool,
+    noncontiguous: bool,
+    zero: list[float] | None,
+) -> None:
+    arr = np.arange(96, dtype=dtype).reshape(3, 4, 8)[:, :, ::2]
+    if not noncontiguous:
+        arr = np.ascontiguousarray(arr)
+    mask = np.zeros(arr.shape, dtype=bool)
+    mask[0, 0, 0] = True
+    mask[1, 1, 1] = True
+    arr.flags.writeable = mask.flags.writeable = not readonly
+    arr_before, mask_before = arr.copy(), mask.copy()
+    options = {
+        "zero": zero,
+        "scale": [2.0, 4.0, 8.0],
+        "zero_to_0th": False,
+        "scale_to_0th": False,
+    }
+
+    if route == "ndcombine":
+        result = imc.ndcombine(arr, mask=mask, combine="mean", **options)
+    elif route == "inline":
+        result = Combiner(arr, mask=mask, copy=False).combine("mean", **options)
+    else:
+        result = (
+            Combiner(arr, mask=mask, copy=False).zero_scale(**options).combine("mean")
+        )
+
+    expected = arr_before.astype(expected_dtype)
+    if zero is not None:
+        expected -= np.asarray(zero, dtype=expected_dtype)[:, None, None]
+    expected /= np.asarray(options["scale"], dtype=expected_dtype)[:, None, None]
+    expected[mask_before] = np.nan
+    np.testing.assert_allclose(result, np.nanmean(expected, axis=0), rtol=1e-6)
+    assert result.dtype == np.dtype(expected_dtype)
+    np.testing.assert_array_equal(arr, arr_before)
+    np.testing.assert_array_equal(mask, mask_before)
+    assert arr.flags.writeable == (not readonly)
+    assert mask.flags.writeable == (not readonly)

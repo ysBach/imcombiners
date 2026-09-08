@@ -395,11 +395,12 @@ _CASE_HEADERS = [
     "op",
     "dtype",
     "N",
+    "variant",
     "imc ms",
     "IRAF ms",
     "IRAF/imc (speedup)",
 ]
-_CASE_ALIGN = ["<", "<", ">", ">", ">", ">"]
+_CASE_ALIGN = ["<", "<", ">", "<", ">", ">", ">"]
 
 
 def _dw(cell: str) -> int:
@@ -442,7 +443,7 @@ def _table(headers: list[str], align: list[str], rows: list[list[str]]) -> str:
 
 
 def _ratio(iraf_s: float | None, imc_s: float | None) -> float | None:
-    if iraf_s is None or imc_s is None:
+    if iraf_s is None or imc_s is None or iraf_s <= 0.0 or imc_s <= 0.0:
         return None
     return iraf_s / imc_s
 
@@ -484,6 +485,7 @@ def _markdown_case_table(rows: list[dict[str, Any]]) -> str:
                 str(row["op"]),
                 str(row["dtype"]),
                 str(row["n"]),
+                str(row["variant"]),
                 _fmt_ms(row["imc_median_s"]),
                 _fmt_ms(row["iraf_median_s"]),
                 _fmt_ratio(_ratio(row["iraf_median_s"], row["imc_median_s"])),
@@ -613,7 +615,7 @@ def main() -> None:
         default="tiny-imcombine",
         help=(
             "IRAF overhead to subtract. tiny-imcombine times a 1x1 FITS "
-            "imcombine task matching the first workload dtype; startup times "
+            "imcombine task for each selected dtype; startup times "
             "only reset/images/immatch/logout; none disables subtraction."
         ),
     )
@@ -774,12 +776,15 @@ def main() -> None:
     if args.iraf_baseline == "tiny-imcombine":
         baseline_notes = [
             "- IRAF baseline: median time for a 1x1 output-only `imcombine` "
-            "task per dtype; subtracted once per IRAF workload repeat.",
+            "task per dtype; subtracted once per CL process before dividing "
+            "by the workload repeat count. Mixed-dtype groups use the first "
+            "case's dtype.",
         ]
     elif args.iraf_baseline == "startup":
         baseline_notes = [
             "- IRAF baseline: median time for `reset imtype`, `images`, "
-            "`immatch`, and `logout`; subtracted once per IRAF workload repeat.",
+            "`immatch`, and `logout`; subtracted once per CL process before "
+            "dividing by the workload repeat count.",
         ]
     else:
         baseline_notes = [
@@ -796,6 +801,10 @@ def main() -> None:
             "the script contains `--repeats` copies of the case list "
             "and the total elapsed time is divided by `--repeats`.",
             "- One-case rows: one CL file per case, same batched-repeat approach.",
+            "- IMC times are medians of separate workload repeats. IRAF times "
+            "are baseline-adjusted batch durations divided by the repeat count.",
+            "- A nonpositive baseline-adjusted time is reported as zero; its "
+            "speed ratio is unavailable and marked `ERROR`.",
             "- Timings include FITS input reads and combined FITS output writes; "
             "IRAF and `imc` diagnostic outputs are not timed.",
         ]
