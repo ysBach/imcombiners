@@ -325,7 +325,7 @@ class Combiner:
     ----------
     arr : ndarray
         Working stack (after any ``zero_scale``), always 3-D internally.
-        Owned, may be modified.
+        Owned by default; may share caller data when ``copy=False``.
     mask : ndarray of bool or None
         Combined mask (union of input, threshold, and rejection masks), 3-D.
         ``None`` until one is set.
@@ -408,8 +408,10 @@ class Combiner:
 
         Parameters
         ----------
-        low, upp : float, optional
-            Inclusive lower and upper retained-value bounds.
+        low : float, optional
+            Inclusive lower retained-value bound. Defaults to negative infinity.
+        upp : float, optional
+            Inclusive upper retained-value bound. Defaults to positive infinity.
 
         Returns
         -------
@@ -463,15 +465,13 @@ class Combiner:
         zero_to_0th : bool, optional
             If `True`, subtract the first zero value from all zero values
             before applying them. `True` is the default behavior to follow
-            IRAF. Setting this to `True` makes only a small subtraction happen,
-            so real pixel values change only slightly and Poisson-noise
-            calculations remain well behaved.
+            IRAF. The first zero offset becomes zero; other offsets remain
+            relative to it and can still be large.
         scale_to_0th : bool, optional
             If `True`, divide all scale values by the first scale value before
             applying them. `True` is the default behavior to follow IRAF.
-            Setting this to `True` makes only a small division happen, so real
-            pixel values change only slightly and Poisson-noise calculations
-            remain well behaved.
+            The first divisor becomes one; other divisors remain relative to
+            it and can still differ substantially.
         zero_sigclip_kwargs, scale_sigclip_kwargs : dict or None, optional
             Keyword arguments used only when `zero` or `scale` is a
             sigma-clipped statistic alias such as `"mean_sc"` or `"med_sc"`.
@@ -584,10 +584,11 @@ class Combiner:
         grow : float or None, optional
             Non-negative radius in pixels used to grow this rejection mask over
             the original spatial axes. Axis 0 is the stack axis and is never
-            grown across. `None` disables mask growth and avoids the extra
-            calculation.
+            grown across. `None` uses the rejector's own `grow` setting;
+            growth is disabled when both settings are `None`.
         diagnostics : {None, "simple", "full"}, optional
-            Rejection diagnostic level. `None` and `"simple"` keep the current
+            Rejection diagnostic level, default `"simple"`.
+            `None` and `"simple"` keep the current
             `last_reject` products. `"full"` also records stack-shaped
             `sample_flags` for this rejection step.
 
@@ -743,12 +744,12 @@ class Combiner:
         inspection.
         Since ``Combiner`` works on its normalized workspace, ``lmedian`` here
         follows that workspace dtype. Integer-preserving pure lower median is
-        available through ``combine="lmedian"`` or pure
-        :func:`imcombiners.ndcombine` calls.
+        available through ``ndcombine(arr, combine="lmedian")`` without
+        masking, rejection, or zero/scale normalization.
 
         Parameters
         ----------
-        method : str
+        method : {"mean", "median", "lmedian", "sum", "min", "max", "variance"}
             Combine method. Supported aliases are `"mean"`, `"average"`,
             `"avg"`, `"median"`, `"med"`, `"lmedian"`, `"lmed"`,
             `"sum"`, `"min"`, `"max"`, `"variance"`, `"var"`.

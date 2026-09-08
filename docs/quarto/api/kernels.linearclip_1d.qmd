@@ -48,7 +48,7 @@ Center-relative linear clipping (1-D variant).
 
 <code>[**maxiters**]{.parameter-name} [:]{.parameter-annotation-sep} [int]{.parameter-annotation} [ = ]{.parameter-default-sep} [1]{.parameter-default}</code>
 
-:   Maximum number of clipping iterations per pixel. `1` preserves the historical single-pass behavior.
+:   Maximum number of clipping iterations per pixel. `1` performs one clipping pass.
 
 <code>[**nkeep**]{.parameter-name} [:]{.parameter-annotation-sep} [int]{.parameter-annotation} [ = ]{.parameter-default-sep} [1]{.parameter-default}</code>
 
@@ -58,7 +58,7 @@ Center-relative linear clipping (1-D variant).
 
 :   Maximum number of values that may be rejected at each pixel. `None` means no limit.
 
-<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [(\'median\', \'lmedian\', \'mean\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [\"median\"]{.parameter-default}</code>
+<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'median\']{.parameter-default}</code>
 
 :   Center estimator used each iteration. `lmedian` accepts the alias `lmed` and uses the lower of the two middle samples for even valid counts.
 

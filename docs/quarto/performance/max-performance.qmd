@@ -1,13 +1,44 @@
 ---
 title: "How To Get Maximum Performance"
+execute:
+  freeze: false
 ---
 
 This page collects the performance model, implementation notes, thread tuning,
 and optimized-workspace guidance for `imcombiners`. Exact timings vary with
 shape, dtype, rejection density, stack depth, memory layout, CPU, and thread
 settings, so treat printed numbers as local measurements rather than universal
-constants. See [2-D Image Benchmarks](image-benchmarks.qmd) for recorded
-imcombiners benchmark tables.
+constants. See [2-D Image Benchmarks](image-benchmarks.qmd) for measured
+image-combination results.
+
+The examples below run on each render. Their environment is printed here so
+the measured tables can be distinguished from the saved benchmark snapshots.
+
+```{python}
+#| echo: false
+#| output: asis
+import platform
+from datetime import datetime, timezone
+
+import imcombiners as imc
+import numpy as np
+import reducers as rd
+
+print("| Measurement environment | Value |")
+print("|---|---|")
+for name, value in {
+    "Measured (UTC)": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    "Python": platform.python_version(),
+    "Platform": platform.platform(),
+    "imcombiners / reducers / NumPy": (
+        f"{imc.__version__} / {rd.__version__} / {np.__version__}"
+    ),
+    "Rayon threads / sigma grain": (
+        f"{rd.get_num_threads()} / {rd.get_parallel_grains()['axis_order_median']}"
+    ),
+}.items():
+    print(f"| {name} | {value} |")
+```
 
 ## 1. Implementation Tricks
 
@@ -16,14 +47,12 @@ and memory traffic matter. The following implementation choices are intended to
 change runtime and memory traffic, not mathematical results. Here, "vector" is a Rust term for a contiguous 1-D array.
 
 - **Fuse output-only rejection and final reduction when it is exact.** IRAF avoids duplicate work when the rejection path already has the retained samples needed for the requested final value. `imc` applies that work-elimination principle through supported `mean`/`median` output-only Rust paths.
-- **Shared reductions.** Plain stack reductions, generic sigma clipping, and mask growth call `reducers`. IMC retains the CCD, linear, and IRAF-specific rejection rules and uses reducers arithmetic for the selected samples.
-- **Axis-first public layout.** `(N, *spatial)` matches the cheap `np.stack(images, axis=0)` construction path. Building a C-order `(H, W, N)` cube from separate images can cost a lot; see [Why The Stack Axis Is First](#why-the-stack-axis-is-first).
+- **Axis-first public layout.** `(N, *spatial)` lets `np.stack(images, axis=0)` copy each image into a contiguous slab. See [Why The Stack Axis Is First](#why-the-stack-axis-is-first) for the layout tradeoff.
 - **Prepared float workspaces.** Public calls validate and promote dtypes at the boundary; hot loops can prepare a C-contiguous `float32`/`float64` workspace once and then use `validate=False` on already-checked data.
-- **Fused output-only kernels.** When `diagnostics=None`, mean/median rejection calls combine rejection and final reduction in one Rust pass. If it were not for this, the code should make a full rejection mask, copying a NaN-filled stack, and calling a second combine kernel.
-- **Selective order statistics instead of full sort.** Reducers supplies the axis traversal and order-statistic selection for plain stack medians and percentiles. Local domain-specific rejection uses its valid-buffer selection primitives after choosing surviving samples.
-- **Fused variance/mean only when both are requested.** Both variance paths call reducers' axis API. `return_mean=True` requests the paired variance and mean from that call, avoiding a second axis reduction.
-- **Per-worker scratch reuse.** Each Rayon worker keeps reusable temporary buffers for one per-output stack: copied pixel values, boolean masks, sorted rank pairs, and statistic work arrays. As the worker moves from one output pixel to the next, those buffers are cleared and refilled instead of newly allocated.
-- **Scratch reuse in diagnostic rejection.** Full diagnostic `sigclip`, `minmax`, and `pclip` paths also reuse per-worker stack-axis buffer, mask, rank-pair, residual, and statistic buffers; only the final per-output mask/diagnostic payload is retained.
+- **Fused output-only kernels.** With `diagnostics=None`, one supported rejector and an unweighted mean/median combine can run inside one Rust call when no growth is requested. Clipping still uses multiple iterations. These paths avoid a stack-sized rejection-mask result and a separate NaN-filled combine workspace; `diagnostics=None` alone does not guarantee fusion.
+- **Selective order statistics instead of full sort.** Medians and percentiles select the required ranks without sorting all samples. Rejection paths apply selection to the surviving samples.
+- **Fused variance/mean only when both are requested.** `return_mean=True` computes variance and mean together, avoiding a second axis reduction.
+- **Scratch reuse.** Supported rejection paths reuse temporary buffers for pixel samples, masks, statistics, and rank pairs. Parallel tasks have their own scratch buffers; serial loops reuse one set. Diagnostic paths retain output masks and diagnostic arrays as well.
 - **Raw contiguous slice indexing.** After validation, the Rust kernels require C-contiguous NumPy arrays. They view the stack as one flat memory slice and compute offsets directly, avoiding repeated multidimensional ndarray indexing and shape/stride bookkeeping in inner loops.
 - **Unrolled reductions with separate accumulators.** Sum, mean, and variance scans process several stack samples per loop and keep separate running sums/counts before merging them at the end. This reduces loop overhead and short dependency chains in the CPU pipeline. For axis-0 image stacks, the Rust loop advances a flat slice index by `H * W` to read `arr[:, y, x]` without repeated multidimensional indexing.
 - **Branch-light min/max scans.** NaN-aware stack min/max reductions use the same numeric min/max semantics as the desired `nanmin`/`nanmax` behavior, so the inner loop does not need a separate branch just to ask whether the current output is still `NaN`. This is not "Rust is faster by default"; it is a specific way to avoid an unnecessary branch in a very small hot loop.
@@ -31,25 +60,32 @@ change runtime and memory traffic, not mathematical results. Here, "vector" is a
 - **Mask-aware finite handling.** Non-finite samples are folded into masks once, so later inner loops can avoid redundant finite checks where correctness permits.
 - **Squared-spread sigma clipping.** `sigma` is the dimensionless multiplier of the measured spread. For `sigclip`, the Rust loop compares `(x - center)^2 > sigma^2 * spread^2`, using the appropriate multiplier for each tail. Mask-only and output-only paths can avoid the square root needed to return diagnostic `std`. CCD clipping instead computes each image's noise sigma and scans sorted tails using normalized residuals; its reported `std` is a separate reference diagnostic.
 - **MAD sigma without a full sort.** `sigclip(stdfunc="mad")` is primarily a robustness option, not a reason to choose MAD for speed. Its implementation still avoids a full sort: it computes `1.4826 * median(abs(x - clip_cen))` using the same selective-median scratch buffer strategy as other median-style kernels.
-- **Rank-pair final combine.** Output-only `minmax` and `pclip` mean/median paths compute the final value from the already-built retained rank pairs instead of copying a stack-axis source values and scanning a second mask.
-- **Reusable pclip residual scores.** The `pclip` implementation follows IRAF-style rank-offset clipping. During that calculation it builds a temporary vector of normalized distance scores used to decide which sorted values to keep when `nkeep` restoration is needed. That vector is reused from per-worker scratch memory instead of allocated fresh for every output pixel.
+- **Rank-pair final combine.** Output-only `minmax` and `pclip` paths gather retained values from sorted rank pairs into reused scratch for the final mean or median.
+- **Reusable pclip residual scores.** The `pclip` implementation follows IRAF-style rank-offset clipping. During that calculation it builds a temporary vector of normalized distance scores used to decide which sorted values to keep when `nkeep` restoration is needed. That vector is reused from scratch memory instead of allocated fresh for every output pixel.
 
 ### Why The Stack Axis Is First
 
 `imcombiners` uses `(N, *spatial)` stacks, so a normal image cube is shaped `(N, H, W)` and the combine/reject axis is axis 0. This is deliberate.
 
-At first glance, `(H, W, N)` looks attractive because the per-pixel stack would be contiguous in memory for C-order NumPy arrays. That can make the inner Rust kernel read pattern slightly better when the axis-last workspace has already been prepared. However, building that workspace is not free:
+For C-order arrays, `(H, W, N)` makes each per-pixel stack contiguous, while
+`(N, H, W)` makes each input image contiguous. Constructing either layout copies
+the full cube:
 
 ```python
 stack0 = np.stack(images, axis=0)   # shape (N, H, W)
 stackn = np.stack(images, axis=-1)  # shape (H, W, N)
 ```
 
-Both calls allocate and copy the full cube. The difference is where each loaded 2-D image lands. With `axis=0`, each image is copied into one contiguous slab of the output array. With `axis=-1`, each image is copied into a strided `[..., i]` plane of a C-order array. For common FITS-style workflows where images are loaded one at a time and combined once, that strided construction cost can be comparable to a whole rejection/combine kernel call.
+With `axis=0`, each image is copied into one contiguous output slab. With
+`axis=-1`, each image occupies a strided `[..., i]` plane. The public axis-0
+convention matches image-by-image input and keeps masks, weights, zero/scale
+values, growth, and rejection diagnostics aligned with the same stack axis.
+Assess layout changes by timing construction and reduction together; this page
+does not measure an axis-last implementation.
 
-From local test, I found the prepared axis-last Rust kernels were only slightly faster for representative `sigclip`, `ccdclip`, `minmax`, and `pclip` mean/median cases, while `np.stack(..., axis=-1)` could be much slower than `np.stack(..., axis=0)` for large image stacks. Therefore the public convention keeps `N` on axis 0: it matches the cheapest natural NumPy stacking pattern and avoids making one-off reductions pay a large layout-construction cost for a small gain. It also keeps per-frame masks, weights, zero/scale values, growth behavior, and full rejection diagnostics aligned with one documented stack axis.
-
-* **NOTE**: `np.moveaxis(stack, 0, -1)` is cheap as a view, but it does not make the data contiguous in the axis-last order. A Rust kernel requiring contiguous `(H, W, N)` storage would still need a full copy such as `np.ascontiguousarray(np.moveaxis(stack, 0, -1))`.
+`np.moveaxis(stack, 0, -1)` returns a view; it does not rearrange memory.
+Obtaining contiguous axis-last storage generally requires a full copy with
+`np.ascontiguousarray(np.moveaxis(stack, 0, -1))`.
 
 ## 2. API Choice
 
@@ -59,7 +95,13 @@ The shortest rule is:
 - Use Chained Combiner or `diagnostics="simple"/"full"` when you need `last_reject`, `mask_rej`, `low`, `upp`, `nit`, or `output_flags`, plus `sample_flags`.
 - Use direct kernel calls (`import imcombiners.kernels as imck`) only for trusted hot loops where the input layout is already guaranteed.
 
-Direct `imck` calls are not a second algorithm. For output-only rejection, they use the same Rust kernels as the fast public routes. Their advantage is smaller Python-boundary work: no object construction, no repeated validation, no default workspace copy, and no retained diagnostics unless the called kernel returns them. Once the input is already a contiguous floating workspace, `imck.sigclip_combine(..., validate=False)` and `Combiner(..., copy=False, validate=False).combine(..., diagnostics=None)` are near-tie comparisons around the same core kernel. Use `reducers` directly for standalone 1-D reductions.
+Direct `imck` calls use the same Rust kernels as the supported public routes.
+Prepared calls with `validate=False` skip repeated input checks and workspace
+conversion. They also avoid Combiner construction and its default workspace
+copy. Compare `imck.sigclip_combine(..., validate=False)` with
+`Combiner(..., copy=False, validate=False).combine(..., diagnostics=None)` to
+measure that API overhead on your workload. Use `reducers` directly for
+standalone 1-D reductions.
 
 ### Workspace Requirements
 
@@ -210,14 +252,25 @@ print_timing_table(
 )
 ```
 
-nd-simple and CC both compute complicated diagnostic products. Their timings should be same-order and slow; small differences are very likely noise. The `diagnostics=None` will return only the final image and can use a fused reject-and-combine optimization as mentioned above, so they are faster. nd-None may be faster than SC-None because while `Combiner()` keeps its default `copy=True` and makes an owned workspace copy after validation. Setting copy=False maybe dangerous but can be beneficial when the user does not care about the input stack after the call (e.g., loading image files from disk and combine - no need to preserve loaded stack). Use SC-None `Combiner().combine()` approach when you want that fast path with an object-oriented API; use CC only when you want retained rejection state.
+`nd-simple` and `CC` retain rejection diagnostics; the output-only rows request
+only the final image and can use fused rejection/combine kernels. These are
+different workloads, so their timing difference includes diagnostic work.
+`Combiner()` also uses `copy=True` by default, making an owned workspace copy
+after validation. Use `copy=False` only when sharing the caller's workspace is
+acceptable: later in-place pipeline operations may modify it.
 
 ## 4. Prepared Data & `validate=False`
 
-Prepare the workspace once, then skip repeated validation inside the hot loop. This section compares each `validate=False` call against the same public API shape with validation left on. That makes the ratio answer one clear question: how much did preparing the workspace once save?
+Prepare the workspace once, then reuse it inside the hot loop. The baseline
+uses the original `uint16` stack; prepared calls use a C-contiguous `float32`
+workspace built before timing. These ratios combine conversion and validation
+savings, with an additional copy saving for `SC-prep`:
 
-* **CC-prep**: CC-None with `validate=False`
-* **SC-prep**: SC-None with `validate=False` && `copy=False`
+* **CC-prep**: Chained Combiner with `validate=False`; default `copy=True` remains.
+* **SC-prep**: output-only Standard Combiner with `validate=False` and `copy=False`.
+
+Preparation time is excluded. Include it when evaluating a single combination;
+these rows measure repeated use of an existing workspace, not validation alone.
 
 ```{python}
 stack_ws = prepare_workspace(stack)
@@ -269,15 +322,21 @@ print_timing_table(
 )
 ```
 
-`SC-prep` keeps the output-only Standard Combiner work, skips validation, and uses `copy=False` because the workspace is already owned by the caller. Due to `copy=False`, SC-prep may be a bit faster than SC-None.
+`SC-prep` performs the same output-only combination as `SC-None`, while reusing
+the caller's prepared workspace. `CC-prep` still copies that workspace before
+retaining rejection state. The result checks above verify agreement for this
+input; the printed times show the measured cost of each complete call.
 
 ## 5. Stack Number (0-th Axis)
 
-Say stack has shape `(N, H, W)` where `N` is the number of images. Computation time is roughly
+For a stack shaped `(N, H, W)`, runtime includes API checks, any workspace
+conversion/copy, and clipping/reduction work. Conversion and copying scale with
+the full stack size. Clipping also depends on iterations and retained samples,
+so its time need not grow linearly with `N`.
 
-    Total time ≈ fixed overhead + per-pixel kernel time(∝ N) * total num of pixels (H * W).
-
-Skipping validation removes the first term: shape/dtype checks, contiguity handling, and possible workspace conversion. The  fixed overhead can be a larger fraction of the total runtime when `N` is small, and skipping validation can show a larger percentage improvement.
+The following comparison repeats the prepared-workspace experiment with five
+images. It measures the combined effect of preparation, validation, and copy
+settings at each stack depth.
 
 ```{python}
 rng_small = np.random.default_rng(20250311)
@@ -336,24 +395,20 @@ print_timing_table(
 )
 ```
 
-The `n=5` and `n=31` ratios should not be ranked as a universal rule.
-
-Reserve `validate=False` for workloads where profiling shows a real bottleneck; on shallow stacks, milliseconds-scale differences may be within timing noise.
+Compare the `N=5` and `N=31` ratios for these measured inputs. Repeat close
+results under similar machine load before treating a small difference as a
+useful improvement.
 
 ## 6. Thread Tuning
 
-::: {.callout-tip title="TL;DR"}
-The default settings are good enough for most use cases.
+::: {.callout-tip title="Start with defaults"}
+Measure the relevant operation before changing thread counts or work grains.
 :::
 
-Both packages use Rayon. Python stack reductions, generic sigma clipping, and
-mask growth run in the reducers extension. CCD and IRAF-specific rejection run
-in the imcombiners extension with its own parallel policy. Sharing Rust source
-does not make these separate extensions share runtime settings.
+Thread counts and work grains control different parts of scheduling:
 
 - **`RAYON_NUM_THREADS`** — how many threads Rayon uses inside Rust kernels. Set it before starting Python; Rayon reads it once at thread-pool initialization.
-- **`reducers` parallel grains** — work grains for axis reductions and generic sigma clipping. Sigma clipping uses the `axis_order` grain. Start with the built-in defaults and benchmark changes on the target machine.
-- **imc rejection policy** — private scheduling for CCD, linear, and IRAF rank rejection, including their diagnostics and fused outputs.
+- **`reducers` parallel grains** — work grains for axis reductions and generic sigma clipping. Sigma clipping uses the `axis_order_median` key returned by `rd.get_parallel_grains()`. These settings do not control CCD, linear, or IRAF rank rejection. Start with the built-in defaults and benchmark changes on the target machine.
 
 Set the Rayon thread count from the shell before starting Python:
 
@@ -374,10 +429,8 @@ print(rd.get_parallel_grains())
 # python -m reducers.autotuner
 ```
 
-There is no separate imcombiners parallel-control API. Generic reductions and
-sigma clipping use reducers' settings. CCD, linear, and IRAF rank rejection
-use IMC's internal scheduling. Measure the operation that matters to your
-pipeline before changing thread counts or grains.
+There is no separate imcombiners parallel-control API. Measure the operation
+that matters to your pipeline before changing thread counts or grains.
 
 ### Thread Benchmark Script
 
@@ -387,7 +440,7 @@ pool. By default it runs `sigclip_median` on both `(5, 512, 512)` and
 `(31, 512, 512)` stacks and reports separate recommendations:
 
 ```bash
-uv run python benchmarks/benchmark_threads.py
+uv run --extra bench python benchmarks/benchmark_threads.py
 ```
 
 The script prints an environment table before the timing results, including
@@ -399,21 +452,21 @@ The reported values are a starting point for the measured workload, not a
 package-wide optimum. To tune for your own shape or operation:
 
 ```bash
-uv run python benchmarks/benchmark_threads.py \
+uv run --extra bench python benchmarks/benchmark_threads.py \
   --op median --dtype float32 --n 31 --height 1024 --width 1024
 ```
 
 Pass multiple `--n` values to cover several stack sizes in one run:
 
 ```bash
-uv run python benchmarks/benchmark_threads.py --n 5 31 63
+uv run --extra bench python benchmarks/benchmark_threads.py --n 5 31 63
 ```
 
 ::: {.callout-note}
 **Default thread-count candidates.** On machines with <= 32 logical CPUs the
-script tests every parallel thread count: 2, 3, ..., `os.cpu_count()`. A
-dedicated serial baseline run covers the non-Rayon case, so single-thread Rayon
-is only tested if you pass it explicitly with `--threads`.
+script tests every parallel thread count: 2, 3, ..., `os.cpu_count()`. The
+baseline uses `RAYON_NUM_THREADS=1`; the worker still calls the same Rayon-backed
+implementation. Passing `--threads 1` adds that count to the candidate list too.
 
 On machines with > 32 logical CPUs, `os.cpu_count()` may not match your
 scheduler allocation. Pass `--threads` with explicit candidates, for example
@@ -430,15 +483,12 @@ policy. The script changes thread counts without overriding either policy.
 **More threads does not always mean faster.** Repeated runs can recommend
 different near-best values because timing varies with operation, dtype, number
 of images, output shape, CPU allocation, memory bandwidth, and machine load.
-For example, on an MBP 14" [2024, macOS 26.4.1,
-M4Pro(8P+4E/G20c/N16c/48G)], `RAYON_NUM_THREADS=6` was optimal for `n=5` while
-`RAYON_NUM_THREADS=12` was optimal for `n=31`, and both changed by about two
-threads after the machine load shifted. The tuner treats median times within
+The tuner treats median times within
 `--tie-tolerance` of the fastest as near-ties and recommends the lower thread
 count. For a more stable estimate, increase `--repeats` and `--warmups`:
 
 ```bash
-uv run python benchmarks/benchmark_threads.py --repeats 15 --warmups 3
+uv run --extra bench python benchmarks/benchmark_threads.py --repeats 15 --warmups 3
 ```
 
 If your pipeline also calls threaded NumPy/BLAS code, consider pinning

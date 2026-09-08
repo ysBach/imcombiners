@@ -10,7 +10,7 @@ Return the NaN-aware weighted average along the stack axis.
 
 <code>[**arr**]{.parameter-name} [:]{.parameter-annotation-sep} [(ndarray, shape(N, *spatial))]{.parameter-annotation}</code>
 
-:   Image stack. Accepted dtypes are `uint8`, `uint16`, `int16`, `int32`, `float32`, and `float64`. Weighted averages delegate to `reducers` and return `float64`. Output shapes match the trailing spatial dimensions.
+:   Image stack. Accepted dtypes are `uint8`, `uint16`, `int16`, `int32`, `float32`, and `float64`. Weighted averages return `float64`. Output shapes match the trailing spatial dimensions.
 
 <code>[**weights**]{.parameter-name} [:]{.parameter-annotation-sep} [(ndarray, shape(N))]{.parameter-annotation}</code>
 

@@ -42,7 +42,7 @@ _REJECTION_TUTORIAL = (
     "(https://ysbach.github.io/imcombiners/tutorials/05-rejection-methods.html)."
 )
 
-_COMBINE_PARAM = """combine : str
+_COMBINE_PARAM = """combine : {"mean", "median"}
     Output combine method evaluated after rejection. Fused combine kernels
     support `"mean"`, `"average"`, `"avg"`, `"median"`, and `"med"`."""
 
@@ -67,7 +67,7 @@ maxrej : int or None
 cenfunc : {"median", "lmedian", "mean"}
     Center estimator used each iteration. `lmedian` accepts the alias `lmed`
     and uses the lower of the two middle samples for even valid counts.
-clip_cen : str or None
+clip_cen : {"median", "lmedian", "mean"} or None
     Center used when computing the spread for iterative rejection. `None` uses
     the same center as `cenfunc`. Choices are `"median"`, `"lmedian"`,
     `"lmed"`, and `"mean"`.
@@ -237,8 +237,8 @@ When requested, `low`/`upp` report retained extrema.""",
         "upp : float, optional\n"
         "    Non-negative margin added to ``upp_scale * center``.\n"
         "maxiters : int, optional\n"
-        "    Maximum number of clipping iterations per pixel. `1` preserves "
-        "the historical single-pass behavior.\n"
+        "    Maximum number of clipping iterations per pixel. `1` performs "
+        "one clipping pass.\n"
         "nkeep : int, optional\n"
         "    Minimum number of unmasked values to preserve at each pixel.\n"
         "maxrej : int or None, optional\n"
@@ -360,8 +360,8 @@ _REJECTOR_CLASS_DOCS = {
         "upp : float\n"
         "    Non-negative margin added to ``upp_scale * center``.\n"
         "maxiters : int\n"
-        "    Maximum number of clipping iterations per pixel. `1` preserves "
-        "the historical single-pass behavior.\n"
+        "    Maximum number of clipping iterations per pixel. `1` performs "
+        "one clipping pass.\n"
         'cenfunc : {"median", "lmedian", "mean"}\n'
         "    Center estimator used each iteration. `lmedian` accepts the alias "
         "`lmed` and uses the lower of the two middle samples for even valid "
@@ -456,8 +456,8 @@ def install_rejector_docstrings(namespace: MutableMapping[str, object]) -> None:
 def _combine_doc(summary: str, extra_params: str, returns: str, notes: str) -> str:
     stack_param = """arr : ndarray, shape (N, *spatial)
     Image stack. Accepted dtypes are `uint8`, `uint16`, `int16`, `int32`,
-    `float32`, and `float64`. Weighted averages delegate to `reducers` and
-    return `float64`. Output shapes match the trailing spatial dimensions."""
+    `float32`, and `float64`. Weighted averages return `float64`.
+    Output shapes match the trailing spatial dimensions."""
     params = "\n".join(
         part for part in (stack_param, extra_params, _VALIDATE_PARAM) if part
     )

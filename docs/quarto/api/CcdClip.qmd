@@ -43,11 +43,11 @@ CCD noise-model clipping.
 
 :   Maximum number of values that may be rejected at each pixel. `None` means no limit.
 
-<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [(\'median\', \'lmedian\', \'mean\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [\"median\"]{.parameter-default}</code>
+<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'median\']{.parameter-default}</code>
 
 :   Center estimator used each iteration. `lmedian` accepts the alias `lmed` and uses the lower of the two middle samples for even valid counts.
 
-<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [str or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'} or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
 :   Center used when computing the spread for iterative rejection. `None` uses the same center as `cenfunc`. Choices are `"median"`, `"lmedian"`, `"lmed"`, and `"mean"`.
 

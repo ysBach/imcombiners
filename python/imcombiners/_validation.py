@@ -55,7 +55,7 @@ def _sigclip_plane_stat(
 ) -> float:
     """Return sigma-clipped mean or median of a single image plane.
 
-    Uses `reducers.sigclip_combine_1d`. Samples stay rejected across iterations;
+    Samples stay rejected across iterations;
     survivor rollback is disabled. Returns `NaN` if no finite samples survive.
 
     Parameters
@@ -362,10 +362,10 @@ def resolve_zero_scale(
         `"median_sc"` / `"med_sc"`. These clip per-plane before computing
         the statistic, making the normalization robust to bright stars or
         cosmic rays. `sigclip_kwargs` can tune their clipping parameters.
-        Clipping uses `float64` values and the shared reducers engine without
-        survivor rollback. Rejections accumulate across iterations. Unlike the
-        former Python loop, zero spread does not stop clipping: the shared
-        squared-residual test still runs, subject to floating-point underflow.
+        Clipping uses `float64` values without survivor rollback.
+        Rejections accumulate across iterations. Zero
+        spread does not stop clipping: the squared-residual test still runs,
+        subject to floating-point underflow.
     arr : ndarray, shape (N, *spatial)
         Workspace used for statistics and dtype normalization.
     nonzero : bool, optional

@@ -49,7 +49,9 @@ import imcombiners as imc
 
 ## 1. Synthetic Setup
 
-We simulate flat-field exposures taken under slightly different lamp brightnesses. Each frame is spatially uniform with 2% pixel-to-pixel variation, but the overall level differs between frames.
+This example simulates flat-field exposures taken under different lamp
+brightnesses. Each frame has 2% pixel-to-pixel variation, and its overall level
+differs from the other frames.
 
 ```{python}
 rng = np.random.default_rng(20250311)
@@ -109,16 +111,15 @@ that should be subtracted in full.
 Pass one of `"mean"`, `"median"`, `"sum"`, `"min"`, or `"max"` as `zero=` or `scale=`, and Standard Combiner computes that statistic over each plane's pixels automatically. Sigma-clipped statistics are available as `"sigclip_mean"` / `"mean_sc"` and `"sigclip_median"` / `"median_sc"` / `"med_sc"`.
 
 Built-in statistics use finite samples only: both `NaN` and infinity are
-excluded. For example, a plane containing `[1, inf, 3]` now gives a mean scale
-of `2` with `scale_to_0th=False`; the previous plain statistic produced an
-invalid infinite scale. Custom callables choose their own nonfinite policy.
+excluded. For example, a plane containing `[1, inf, 3]` gives a mean scale
+of `2` with `scale_to_0th=False`. Custom callables choose their own nonfinite
+policy.
 
 The sigma-clipped aliases use `sigma=3`, `maxiters=5`, `cenfunc="median"`, `clip_cen=None`, and `ddof=0` by default. Tune them with `zero_sigclip_kwargs` or `scale_sigclip_kwargs`; `cenfunc` and `clip_cen` also accept lower median as `"lmedian"`/`"lmed"`.
 
-These aliases use the shared sigma-clipping engine on `float64` samples, with
+These aliases clip `float64` samples, with
 no minimum-survivor rollback. Rejections are cumulative: a rejected value
-stays excluded if later thresholds move. The previous normalization loop
-could admit that value again. Zero spread now follows the shared squared
+stays excluded if later thresholds move. Zero spread follows the squared
 threshold rule instead of stopping by itself; floating-point underflow still
 limits comparisons. If no samples survive, the statistic is `NaN` and normal
 zero/scale validation rejects it.

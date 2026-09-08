@@ -1,14 +1,15 @@
 DOCS_DIR := docs/quarto
 DOCS_PORT ?= 8000
-DOCS_ENV = MPLBACKEND=module://matplotlib_inline.backend_inline QUARTO_PYTHON="$$(uv run --extra docs python -c 'import sys; print(sys.executable)')"
+DOCS_PYTHON ?= uv run --extra docs python
+DOCS_ENV = MPLBACKEND=module://matplotlib_inline.backend_inline QUARTO_PYTHON="$$($(DOCS_PYTHON) -c 'import sys; print(sys.executable)')"
 
 .PHONY: docs-api docs-tutorials docs-render docs-build docs-preview docs-serve docs-clean
 
 docs-api:  ## Regenerate docstring/API reference qmd files only.
-	cd $(DOCS_DIR) && uv run --extra docs python -m quartodoc build
+	cd $(DOCS_DIR) && $(DOCS_PYTHON) -m quartodoc build
 
 docs-tutorials:  ## Render tutorial qmd notebooks only, leaving generated API sources alone.
-	cd $(DOCS_DIR) && $(DOCS_ENV) quarto render --profile tutorials --no-clean
+	cd $(DOCS_DIR) && $(DOCS_ENV) quarto render 'tutorials/*.qmd' --execute --no-clean
 
 docs-render:  ## Render the whole Quarto website from existing qmd files.
 	cd $(DOCS_DIR) && $(DOCS_ENV) quarto render

@@ -110,17 +110,15 @@ the offset stacking tutorial.
 For CCDClip, `ndcombine` implements IRAF's `sigscale` gate: it applies its
 resolved per-image zero/scale vectors to the CCD noise model only when scales
 differ from one by more than `sigscale` (default `0.1`); `sigscale=0` disables
-the correction. The analogous scaled SigClip correction is deliberately not
-implemented yet.
+the correction. Scaled SigClip correction is unsupported.
 
-IRAF option names are shown to make translation from old `imcombine` scripts
-mechanical. The `ndcombine(...)` column is the compact ndcombine() wrapper
-compatibility bridge. The `Combiner` column shows Chained Combiner spelling
+The `ndcombine(...)` column maps IRAF options to a compact function call.
+The `Combiner` column shows Chained Combiner spelling
 because it maps each IRAF stage visibly; Standard Combiner can pass
 the same threshold and rejector specs directly to `combine(...)`.
-This is a porting guide, not a claim of bit-for-bit IRAF equivalence for every
-mode. IRAF recomputes the sigma/CCD clipping center during iterative rejection;
-this is the only behavior exposed by `imcombiners`. Use `revert_on_nkeep=True`
+IRAF compatibility is limited to the supported settings described here;
+bit-for-bit equivalence is not guaranteed for every mode. Sigma/CCD clipping
+recomputes the center during iterative rejection. Use `revert_on_nkeep=True`
 for IRAF-like `nkeep` rollback when matching IRAF-style rejection matters.
 
 The default `nkeep=1` is intentionally conservative: iterative clipping will
@@ -131,42 +129,23 @@ survivors is reverted in full for that pixel. Input-masked and non-finite
 samples remain excluded. Setting `revert_on_nkeep=False` makes clipping strict
 and may leave fewer than `nkeep` usable samples.
 
-One IRAF diagnostic shortcut is intentionally not reproduced in the default
-diagnostic path. For median sigma/CCD clipping with no growth, IRAF computes
+For median sigma/CCD clipping with no growth, IRAF computes
 the final median from the retained sorted window but skips moving a low-side
 rejected window before writing `rejmasks`. Therefore a low-side rejection can
 appear in IRAF's rejection mask as the corresponding high sorted endpoint even
-though the final median used the low-side-clipped window. `imcombiners`
-prioritizes the kernel rejection mask for `diagnostics="simple"`; if exact IRAF diagnostic
-mask ordering is needed later, it should be an explicit compatibility mode
-implemented in Rust, not a hidden Python pass in the default API.
+though the final median used the low-side-clipped window. With
+`diagnostics="simple"`, `imcombiners` marks the samples actually rejected by
+the clipping calculation, so diagnostic mask ordering can differ from IRAF.
 
-By default, iterative sigma and CCD clipping recompute the clipping center
-after each pass from the current survivors. This matches the local IRAF
-`imcombine` source: `ic_msigclip*` recomputes `med` inside the rejection
-`repeat` loop, and `ic_asigclip*` recomputes `a = sum / n1` each iteration.
-
-Some IRAF shortcuts are exact work elimination rather than compatibility
-options. For example, when the rejection pass has already computed the same
-median or unweighted average that the final combine step needs, IRAF can reuse
-that value instead of running a separate combine calculation. That kind of
-optimization should not change the rejected mask or final image; it belongs in
-the implementation, not in user-facing knobs.
-
-`imcombiners` applies the same principle for exact hot-path reductions. Sigma
-clipping fuses the mean and standard-deviation pass when `clip_cen="mean"`,
-computes retained lower/upper extrema in one pass, and reuses the sorted
-retained-value boundaries in minmax rejection instead of scanning the per-output stack again.
-These are implementation details: they reduce duplicated work but do not
-change the mathematical result. IRAF-specific shortcuts that can change
-numerical behavior remain opt-in compatibility controls, such as
-`revert_on_nkeep=True`.
+For sigma clipping with `clip_cen="mean"`, the spread uses a two-pass variance
+about the mean. Floating-point rounding near a clipping threshold can affect
+which samples survive.
 
 For CCD images, common values are `thresholds=(0, satlevel)` to remove bad/cold
 pixels and saturated pixels, or `thresholds=(0, 0.99 * satlevel)` when
 near-saturated pixels should also be excluded.
 
-## 3. Exact IRAF Matching Recipe
+## 3. IRAF Matching Settings
 
 To reproduce supported IRAF-style output as closely as `imcombiners` can,
 translate the IRAF task parameters explicitly instead of relying on defaults:
@@ -194,43 +173,21 @@ only when exactly two values survive; it uses the usual median otherwise.
 Once masking, rejection, zero/scale, or weights are involved,
 `imcombiners` uses its normal floating workspace.
 
-IRAF has exact speed shortcuts in the rejection implementation, and `imcombiners`
-explicitly acknowledges that lineage. In the local IRAF source, median sigma
-clipping stores the median produced during rejection and sets
-`docombine=false` when the requested final combine is also median; average
-sigma clipping does the same for unweighted average combines. Those shortcuts
-are not user-visible mathematical options: they avoid a duplicate final
-reduction after the rejection mask is known.
-
-`imcombiners` applies the same IRAF-borrowed work-elimination principle where
-the implementation can preserve the final image exactly. In output-only
-`ndcombine(..., diagnostics=None)` calls with supported `mean`/`median` combines,
-the Rust kernels fuse rejection and final combine for `sigclip`, `ccdclip`,
-`minmax`, and `pclip`. That avoids materializing a full rejection-mask product,
-building a NaN-filled copy, and calling a second combine kernel. Diagnostic
-requests (`diagnostics="simple"`) and spatial growth (`grow=...`) intentionally keep the
-mask-producing path because those workflows need the intermediate products.
-
-Other speedups are Rust implementation details around the IRAF semantics:
-per-worker scratch buffers replace per-pixel heap allocation, rank buffers use
-deterministic total ordering for finite values, output masks are scattered
-through contiguous C-order slices, and `ccdclip` passes `gain` into Rust so
-rejection can evaluate its per-image CCD noise model without materializing a
-separate pre-normalization input-DN stack. Output-only `ccdclip` additionally combines the original
-source values in the same fused path. The borrowed idea is IRAF's exact work
-elimination; the memory-layout and allocation details are specific to this
-Rust/NumPy implementation.
+Use `diagnostics=None` when only the combined image is needed. Supported
+`mean`/`median` combinations with `sigclip`, `ccdclip`, `minmax`, or `pclip`
+avoid retaining a stack-sized rejection-mask result. Request
+`diagnostics="simple"` to inspect rejection products. Spatial growth
+(`grow=...`) requires a mask even when the final output is image-only.
 
 `pclip` follows IRAF's scalar parameter semantics. IRAF converts the task
 parameter into an integer rank offset from the sorted median, uses that sample's
 distance from the median as a sigma estimate, then applies `lsigma`/`hsigma`
 clipping. In `imcombiners`, pass this value as `pclip=` in the compact
-ndcombine() wrapper, `frac=` in `PClip`, or `frac=` in `imck.pclip`. Tuple `frac` values from the older
-percentile-window API are rejected.
+ndcombine() wrapper, `frac=` in `PClip`, or `frac=` in `imck.pclip`. The value
+must be scalar.
 
-IRAF's `sigscale` behavior is now implemented for CCDClip only. The scaled
-SigClip correction remains Phase B work and should not be inferred from a
-CCDClip parity result.
+IRAF-style `sigscale` correction is supported for CCDClip only; scaled
+SigClip correction is unsupported.
 
 ## 4. Performance Tips: direct kernel calls
 
@@ -261,9 +218,9 @@ np.testing.assert_allclose(out, out_low)
 print("direct kernel calls reproduce the IRAF-style median.")
 ```
 
-## 5. Local IRAF parity workspace and benchmark
+## 5. IRAF parity tests and benchmarks
 
-The repository's `benchmarks/IRAF` workspace provides the local IRAF
+The repository's `benchmarks/IRAF` workspace provides the IRAF
 comparison and throughput benchmark. Generated FITS inputs, IRAF outputs,
 manifests, CL scripts, and a local executable are ignored by Git. The parity
 test and benchmark normally create and remove temporary workspaces.
@@ -275,15 +232,21 @@ and make its `ecl.e` executable available at `benchmarks/IRAF/ecl.e` (a copy
 or symlink is fine). Set `IMC_IRAF_ECL` to use another executable and
 `IMC_IRAF_ROOT` to use another IRAF task tree. The benchmark also accepts
 `--ecl` and `--iraf-root`; an executable alone is insufficient because it
-needs the IRAF task tree. Without `IMC_IRAF_ROOT`, it discovers an adjacent
-`../iraf` task tree when present.
+needs the IRAF task tree. Without `IMC_IRAF_ROOT`, the benchmark discovers an
+adjacent `../iraf` task tree when present. The parity test does not perform
+that lookup; set both environment variables for an external installation.
+The harness sets `IRAFARCH=macos64`; other IRAF builds are not covered by this
+configuration.
 
-For manual inspection from the repository root:
+For manual inspection, first generate the inputs as shown below. Then run
+from the repository root with an explicit IRAF task tree and executable:
 
 ```bash
+export IMC_IRAF_ROOT="/path/to/iraf"
+export IMC_IRAF_ECL="$IMC_IRAF_ROOT/bin.macos64/ecl.e"
 cd benchmarks/IRAF
-env iraf="${IMC_IRAF_ROOT:-$(pwd)}/" IRAFARCH=macos64 arch=.macos64 \
-    ./ecl.e -f scripts/run_imcombine.cl
+env iraf="$IMC_IRAF_ROOT/" IRAFARCH=macos64 arch=.macos64 \
+    "$IMC_IRAF_ECL" -f scripts/run_imcombine.cl
 ```
 
 Do not add `niterate` to the generated local IRAF `imcombine` commands: the
@@ -322,15 +285,15 @@ The matrix covers `sigclip`, `ccdclip`, `pclip`, and `minmax`, with IRAF
 Run the temporary-workspace parity suite with:
 
 ```bash
-IMC_RUN_IRAF_PARITY=1 uv run pytest tests/test_iraf_parity.py -q
+IMC_RUN_IRAF_PARITY=1 uv run --extra test --extra bench pytest tests/test_iraf_parity.py -q
 ```
 
 It generates the inputs and CL script in a temporary directory, runs `ecl.e`,
 and compares the combined image, rejection masks, rejection counts, retained
 lower/upper bounds, and (except for the scaled case) the sigma diagnostic.
 Failures identify the case, IRAF parameters, `imcombiners` kwargs, differing
-entries, and example pixels. The documented local result is 97 passing checks:
-the coverage check plus 96 generated cases.
+entries, and example pixels. The suite contains a coverage check and 96
+generated cases.
 
 ### Benchmark
 

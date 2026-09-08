@@ -1,0 +1,43 @@
+{
+  "started_utc": "2026-09-08T07:51:54.721720+00:00",
+  "completed_utc": "2026-09-08T07:52:13.395349+00:00",
+  "source_sha256": "658b4efc28694e62189c09fad3faac3b92a99b7d0dd5b97433ea2879759c4dac",
+  "method": "IPython cell execution and Quarto rendering.",
+  "cells": [
+    {
+      "cell": 1,
+      "source_sha256": "e7b513f932d15e6906f1071d6a8cc1c8296e287dc82c5eb685d3a63437718fe8",
+      "stdout": "| Measurement environment | Value |\n|---|---|\n| Measured (UTC) | 2026-09-08T07:51:54+00:00 |\n| Python | 3.13.11 |\n| Platform | macOS-26.6-arm64-arm-64bit-Mach-O |\n| imcombiners / reducers / NumPy | 0.1.2 / 0.4.0 / 2.5.2 |\n| Rayon threads / sigma grain | 14 / 1024 |\n"
+    },
+    {
+      "cell": 2,
+      "source_sha256": "9fc4ff4b230e5e3dd9466734c8a805e697da84c6df0d944a92f10f5764b16e3f",
+      "stdout": ""
+    },
+    {
+      "cell": 3,
+      "source_sha256": "196b630b724b5c7374aba0faabf252d46fc4842a42f37851bb3dc940e9a4b048",
+      "stdout": ""
+    },
+    {
+      "cell": 4,
+      "source_sha256": "36f4800872e97bb0674cf6ef72badb579b415c64001b3ce4285552712e4fffe6",
+      "stdout": ""
+    },
+    {
+      "cell": 5,
+      "source_sha256": "7ce03067b5ac83b8e9f476430fc8f0bbd472b8e89c3c11595f64165f7ebb6a5b",
+      "stdout": "name       work                ms  comparison\nSC-None    output-only        8.5  \nnd-None    output-only        8.2  Near-tie vs SC-None\n\nname       work                ms  comparison\nCC         diagnostic        51.6  \nnd-simple  diagnostic        51.1  Near-tie vs CC\n"
+    },
+    {
+      "cell": 6,
+      "source_sha256": "5f5e010089289e65d25e3de94f00b658f85f3d7e6eae08866d7b6db216b19b48",
+      "stdout": "name       work                ms  comparison\nCC         diagnostic        51.6  \nCC-prep    diagnostic        49.9  Near-tie vs CC\n\nname       work                ms  comparison\nSC-None    output-only        8.5  \nSC-prep    output-only        6.0  1.42x faster vs SC-None\n"
+    },
+    {
+      "cell": 7,
+      "source_sha256": "a56b2adcc28a2bac5c28c031c835e1d1366fa76e7677987c0d65659cc3ed0e2f",
+      "stdout": "name       work                ms  comparison\nN5-SC      output-only        2.1  \nN5-prep    output-only        1.7  1.27x faster vs N5-SC\n\nname       work                ms  comparison\nN31-SC     output-only        8.5  \nN31-prep   output-only        6.0  1.42x faster vs N31-SC\n"
+    }
+  ]
+}

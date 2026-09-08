@@ -51,7 +51,7 @@ def test_output_only_reject_kernels_are_public_and_documented():
 
 def test_rejection_variant_docstrings_include_public_parameters():
     assert kernels.sigclip_combine.__doc__ is not None
-    assert "combine : str" in kernels.sigclip_combine.__doc__
+    assert 'combine : {"mean", "median"}' in kernels.sigclip_combine.__doc__
     assert "Output combine method evaluated after rejection" in (
         kernels.sigclip_combine.__doc__
     )

@@ -254,7 +254,7 @@ def ndcombine(
         remove bad/cold pixels and saturated pixels, or ``thresholds=(0, 0.99 *
         satlevel)`` to also exclude near-saturated pixels that are usually not
         useful for normalization, rejection, or final combination.
-    combine : str, optional
+    combine : {"mean", "median", "lmedian", "sum", "min", "max", "variance"}, optional
         Combine method. Supported aliases are `"mean"`, `"average"`, `"avg"`,
         `"median"`, `"med"`, `"lmedian"`, `"lmed"`, `"sum"`, `"min"`,
         `"max"`, `"variance"`, and `"var"`.

@@ -51,11 +51,11 @@ Sigma-clipping rejection (mask-only variant).
 
 :   Maximum number of values that may be rejected at each pixel. `None` means no limit.
 
-<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [(\'median\', \'lmedian\', \'mean\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [\"median\"]{.parameter-default}</code>
+<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'median\']{.parameter-default}</code>
 
 :   Center estimator used each iteration. `lmedian` accepts the alias `lmed` and uses the lower of the two middle samples for even valid counts.
 
-<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [str or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'} or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
 :   Center used when computing the spread for iterative rejection. `None` uses the same center as `cenfunc`. Choices are `"median"`, `"lmedian"`, `"lmed"`, and `"mean"`.
 
@@ -63,7 +63,7 @@ Sigma-clipping rejection (mask-only variant).
 
 :   If `True`, an iteration that would leave fewer than `nkeep` usable samples at a pixel is reverted in full for that pixel. Input masks, threshold masks, and non-finite samples remain excluded. The default is `True`. If `False`, clipping is strict and may leave fewer than `nkeep` samples.
 
-<code>[**stdfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [(\'std\', \'mad\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [\"std\"]{.parameter-default}</code>
+<code>[**stdfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'std\', \'mad\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'std\']{.parameter-default}</code>
 
 :   Spread estimator used by sigma clipping. `"std"` uses the standard deviation. `"mad"` uses ``1.4826 * median(abs(x - clip_cen))`` as a robust sigma estimate and ignores `ddof`.
 

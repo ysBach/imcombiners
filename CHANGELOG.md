@@ -4,26 +4,36 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
 
 ## Unreleased
 
-* Use `reducers>=0.4.0` for reductions, sigma clipping, and mask growth.
-  The previous Rust requirement rejected the 0.4 sibling checkout; it now
-  builds with it. `sigclip(...)` and `grow_mask(..., 1)` use reducers' Python
-  entry points instead of duplicate IMC bindings and growth code. IMC retains
-  `nkeep=1`, survivor rollback, and image diagnostics.
-  Generic sigma clipping now follows reducers' thread-grain settings.
+* Scale-only normalization, such as `zero=None, scale=[1, 2]`, copied the
+  full stack before division; division now allocates its output directly,
+  preserving input arrays, masks, and dtype promotion.
+* Thread benchmarks accepted any nonempty output; they now check shape and
+  values against NumPy/Astropy before timing. Standalone image reports now
+  include shape, repeats, warmups, tolerances, and thread environment settings.
+* Generated API pages showed `diagnostics=None` and `threshold(upp=-inf)`;
+  they now preserve the actual defaults, `"simple"` and `np.inf`, and parameter
+  choices. Ownership, growth, normalization, and performance descriptions now
+  match the implementation. `make docs-tutorials` used a missing profile; it
+  now executes the tutorial files, and `DOCS_PYTHON` selects an existing environment.
+* Update the reducers dependency from 0.3.x to `>=0.4.0`; generic sigma clipping
+  now uses its `axis_order_median` thread-grain setting.
 * Normalization `zero="mean"` on `[1, inf]` previously failed; it now gives `1`.
   `zero="median"` on `[1e308, 1e308]` previously overflowed and failed; it now
-  gives `1e308`. Plain statistics skip both NaN and infinities through reducers.
+  gives `1e308`. Plain statistics skip both NaN and infinities.
 * Sigma-clipped normalization now accumulates rejections. For `[0, 1, 3, 7, 8]`
   with `sigma=(0.5, 1.5)`, `zero="sigclip_mean"` previously re-admitted `8` and
-  returned `8`; it now returns `7`. Zero spread now runs the shared residual
+  returned `8`; it now returns `7`. Zero spread now runs the residual
   test instead of stopping early; floating-point underflow still applies.
-* Selected reductions now follow reducers' summation and tie conventions.
+* Summation order changes the rounding of selected reductions.
   For `[1e16, 1, -1e16, 1, 1]`, CCD mean with `maxiters=0` changes from `0.4` to
   `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`.
   Rust reduction and mask-growth adapters reject Fortran-order views instead
   of misreading them.
-
-Documentation describes current behavior without upgrade instructions.
+* Image benchmark pages duplicated timing tables; they now include the saved
+  image and IRAF reports with their measured settings.
+* API and benchmark docs described implementation history; they now state
+  current behavior, such as `float64` weighted-average outputs, and measurement
+  methods.
 
 ## [0.1.2] — 2026-09-06
 

@@ -264,8 +264,8 @@ excluded. Set `revert_on_nkeep=False` only when strict clipping may leave fewer
 than `nkeep` samples.
 
 Iterative sigma, CCD, and linear clipping recompute their clipping center after
-each accepted pass from the current survivors. `LinearClip(maxiters=1)` keeps
-the historical one-pass behavior.
+each accepted pass from the current survivors. `LinearClip(maxiters=1)` performs
+one clipping pass.
 
 ### SigmaClip {#sigclip-algorithm}
 
@@ -390,7 +390,7 @@ where $a_-$, $b_-$, $a_+$, and $b_+$ are `low_scale`, `low`,
 $L_t \leq x \leq U_t$; equality is retained. All out-of-range values are
 tentatively rejected together. An accepted pass recomputes the center from the
 survivors; a pass violating the shared safeguards is undone in full. The
-default `maxiters=1` deliberately preserves historical one-pass behavior.
+default `maxiters=1` performs one clipping pass.
 
 The stack wrapper `linearclip()` and `LinearClip()` explicitly bypass this
 equation when `(low_scale, low, upp_scale, upp) = (1, 0, 1, 0)`: they return

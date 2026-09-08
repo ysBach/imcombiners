@@ -24,7 +24,7 @@ Reject the `n_min` smallest and `n_max` largest unmasked values at each pixel. S
 
 :   Input mask; `True` means already masked. Must have the same shape as `arr` before any internal flattening.
 
-<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [str]{.parameter-annotation}</code>
+<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'mean\', \'median\'}]{.parameter-annotation}</code>
 
 :   Output combine method evaluated after rejection. Fused combine kernels support `"mean"`, `"average"`, `"avg"`, `"median"`, and `"med"`.
 

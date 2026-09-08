@@ -124,6 +124,6 @@ quartodoc:
         - ndcombine
         - place_into_padded
   renderer:
-    style: markdown
+    style: _renderer.py
     display_name: short
     table_style: description-list

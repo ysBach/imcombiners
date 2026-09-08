@@ -1,10 +1,7 @@
 """Focused, single-purpose combine + rejection kernels.
 
-This module mirrors the pattern used by focused kernel namespaces: one Python
-function per *operation*, each with only the kwargs that apply to it. These are
-direct kernel calls for callers building their own pipeline layer; most
-user-facing workflows should start with Standard Combiner or
-compact ndcombine() wrapper.
+Use these functions for individual operations in a custom pipeline. For a
+complete image-combination workflow, start with `Combiner` or `ndcombine`.
 
 Most functions accept an image stack of shape ``(N, *spatial)`` and normalize
 supported integer dtypes to a floating workspace when validation is enabled.
@@ -12,8 +9,8 @@ Inputs with more than 3 dimensions are flattened to ``(N, prod(spatial), 1)``
 internally; outputs are reshaped back to match the input trailing dimensions.
 Accepted public dtypes are ``uint8``, ``uint16``, ``int16``, ``int32``,
 ``float32``, and ``float64``. Other dtypes, including ``int64`` and
-``float128``, are not silently cast. Pure stack reductions delegate to
-``reducers`` with finite-only semantics: both ``NaN`` and ``inf`` are skipped.
+``float128``, are not silently cast. Pure stack reductions skip both ``NaN``
+and ``inf``.
 Combine kernels return arrays of shape ``(*spatial,)``. Rejection kernels
 return the 6-tuple ``(mask_rej, std, low, upp, nit, output_flags)``.
 `mask_rej` has shape ``(N, *spatial)``. `low`, `upp`, `nit`, `output_flags`, and
@@ -139,7 +136,7 @@ def _stack(
     ignore_inf: bool = True,
     **kwargs,
 ) -> np.ndarray:
-    """Return a finite-only axis-0 stack reduction using a `reducers` function."""
+    """Return an axis-0 reduction with finite-only defaults and spatial shape."""
     trailing = arr.shape[1:]
     if validate:
         arr = validate_lmedian_stack(arr)

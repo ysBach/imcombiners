@@ -57,25 +57,25 @@ rejection, normalization, or weights uses the normal floating workspace.
 
 :   Inclusive lower and upper retained-value bounds applied before zero/scale, rejection, and combination. Values below the lower bound or above the upper bound are recorded in `mask_thresh` when diagnostics are requested and are treated as masked for later stages. For CCD images, a typical choice is ``thresholds=(0, satlevel)`` to remove bad/cold pixels and saturated pixels, or ``thresholds=(0, 0.99 * satlevel)`` to also exclude near-saturated pixels that are usually not useful for normalization, rejection, or final combination.
 
-<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [str]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'mean\']{.parameter-default}</code>
+<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'mean\', \'median\', \'lmedian\', \'sum\', \'min\', \'max\', \'variance\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'mean\']{.parameter-default}</code>
 
 :   Combine method. Supported aliases are `"mean"`, `"average"`, `"avg"`, `"median"`, `"med"`, `"lmedian"`, `"lmed"`, `"sum"`, `"min"`, `"max"`, `"variance"`, and `"var"`.
 
-<code>[**reject**]{.parameter-name} [:]{.parameter-annotation-sep} [str or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**reject**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'minmax\', \'pclip\', \'sigclip\', \'ccdclip\'} or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
-:   Rejection algorithm to apply before combining. `None` disables rejection. Choices are `"minmax"`, `"pclip"`, `"sigclip"`, and `"ccdclip"`.
+:   Rejection algorithm to apply before combining. `None` disables rejection.
 
 <code>[**sigma**]{.parameter-name} [:]{.parameter-annotation-sep} [float or tuple of float]{.parameter-annotation} [ = ]{.parameter-default-sep} [(3.0, 3.0)]{.parameter-default}</code>
 
 :   Lower and upper sigma thresholds for `"sigclip"` and `"ccdclip"`.
 
-<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [(\'median\', \'lmedian\', \'mean\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [\"median\"]{.parameter-default}</code>
+<code>[**cenfunc**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'median\']{.parameter-default}</code>
 
 :   Center estimator used by iterative rejection.
 
-<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [str or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**clip_cen**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'median\', \'lmedian\', \'mean\'} or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
-:   Center used to compute the spread for iterative rejection. `None` uses `cenfunc`. Choices are `"median"`, `"lmedian"`, `"lmed"`, and `"mean"`.
+:   Center used to compute the spread for iterative rejection. `None` uses `cenfunc`. `lmedian` accepts the alias `lmed`.
 
 <code>[**maxiters**]{.parameter-name} [:]{.parameter-annotation-sep} [int]{.parameter-annotation} [ = ]{.parameter-default-sep} [5]{.parameter-default}</code>
 
@@ -149,7 +149,7 @@ rejection, normalization, or weights uses the normal floating workspace.
 
 :   Non-negative radius in pixels used to grow `mask_rej` spatially after rejection. Axis 0 is the stack axis and is never grown across. `None` disables growth and skips the extra calculation. Growth expands all entries in the returned rejection mask, including input masks, threshold exclusions, and non-finite samples.
 
-<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [(None, \'simple\', \'full\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [{None, \'simple\', \'full\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
 :   Diagnostic product level. `None` returns only the combined image and keeps the fused output-only fast paths. `"simple"` returns the combined image plus the existing per-output-element diagnostics. `"full"` returns the `"simple"` products plus a stack-shaped `uint8` `sample_flags` array.
 

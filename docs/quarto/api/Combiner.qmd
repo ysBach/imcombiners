@@ -33,7 +33,7 @@ inspection.
 
 <code>[**arr**]{.parameter-name} [:]{.parameter-annotation-sep} [ndarray]{.parameter-annotation}</code>
 
-:   Working stack (after any ``zero_scale``), always 3-D internally. Owned, may be modified.
+:   Working stack (after any ``zero_scale``), always 3-D internally. Owned by default; may share caller data when ``copy=False``.
 
 <code>[**mask**]{.parameter-name} [:]{.parameter-annotation-sep} [ndarray of bool or None]{.parameter-annotation}</code>
 
@@ -94,12 +94,12 @@ Chained Combiner style; it preserves masks and rejection diagnostics for
 inspection.
 Since ``Combiner`` works on its normalized workspace, ``lmedian`` here
 follows that workspace dtype. Integer-preserving pure lower median is
-available through ``combine="lmedian"`` or pure
-:func:`imcombiners.ndcombine` calls.
+available through ``ndcombine(arr, combine="lmedian")`` without
+masking, rejection, or zero/scale normalization.
 
 #### Parameters {.doc-section .doc-section-parameters}
 
-<code>[**method**]{.parameter-name} [:]{.parameter-annotation-sep} [str]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'mean\']{.parameter-default}</code>
+<code>[**method**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'mean\', \'median\', \'lmedian\', \'sum\', \'min\', \'max\', \'variance\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'mean\']{.parameter-default}</code>
 
 :   Combine method. Supported aliases are `"mean"`, `"average"`, `"avg"`, `"median"`, `"med"`, `"lmedian"`, `"lmed"`, `"sum"`, `"min"`, `"max"`, `"variance"`, `"var"`.
 
@@ -143,7 +143,7 @@ available through ``combine="lmedian"`` or pure
 
 :   Rejection steps to apply as part of this ``combine`` call. With ``diagnostics=None``, a single supported rejector may use a fused output-only kernel and no rejection diagnostics are stored.
 
-<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [(None, \'simple\', \'full\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [{None, \'simple\', \'full\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
 :   Diagnostic level for this ``combine`` call. `None` returns only the combined image without mutating state. `"simple"` applies thresholds/rejectors to this combiner and retains `last_reject`. `"full"` also records `sample_flags` for the most recent rejection step.
 
@@ -194,11 +194,11 @@ and rejection masks have been merged.
 
 <code>[**grow**]{.parameter-name} [:]{.parameter-annotation-sep} [float or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 
-:   Non-negative radius in pixels used to grow this rejection mask over the original spatial axes. Axis 0 is the stack axis and is never grown across. `None` disables mask growth and avoids the extra calculation.
+:   Non-negative radius in pixels used to grow this rejection mask over the original spatial axes. Axis 0 is the stack axis and is never grown across. `None` uses the rejector's own `grow` setting; growth is disabled when both settings are `None`.
 
-<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [(None, \'simple\', \'full\')]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
+<code>[**diagnostics**]{.parameter-name} [:]{.parameter-annotation-sep} [{None, \'simple\', \'full\'}]{.parameter-annotation} [ = ]{.parameter-default-sep} [\'simple\']{.parameter-default}</code>
 
-:   Rejection diagnostic level. `None` and `"simple"` keep the current `last_reject` products. `"full"` also records stack-shaped `sample_flags` for this rejection step.
+:   Rejection diagnostic level, default `"simple"`. `None` and `"simple"` keep the current `last_reject` products. `"full"` also records stack-shaped `sample_flags` for this rejection step.
 
 #### Returns {.doc-section .doc-section-returns}
 
@@ -228,11 +228,11 @@ near-saturated pixels before they influence normalization or rejection.
 
 <code>[**low**]{.parameter-name} [:]{.parameter-annotation-sep} [float]{.parameter-annotation} [ = ]{.parameter-default-sep} [-np.inf]{.parameter-default}</code>
 
-:   Inclusive lower and upper retained-value bounds.
+:   Inclusive lower retained-value bound. Defaults to negative infinity.
 
-<code>[**upp**]{.parameter-name} [:]{.parameter-annotation-sep} [float]{.parameter-annotation} [ = ]{.parameter-default-sep} [-np.inf]{.parameter-default}</code>
+<code>[**upp**]{.parameter-name} [:]{.parameter-annotation-sep} [float]{.parameter-annotation} [ = ]{.parameter-default-sep} [np.inf]{.parameter-default}</code>
 
-:   Inclusive lower and upper retained-value bounds.
+:   Inclusive upper retained-value bound. Defaults to positive infinity.
 
 #### Returns {.doc-section .doc-section-returns}
 
@@ -305,11 +305,11 @@ Either or both may be `None`. Modifies `self.arr` in place and returns
 
 <code>[**zero_to_0th**]{.parameter-name} [:]{.parameter-annotation-sep} [bool]{.parameter-annotation} [ = ]{.parameter-default-sep} [True]{.parameter-default}</code>
 
-:   If `True`, subtract the first zero value from all zero values before applying them. `True` is the default behavior to follow IRAF. Setting this to `True` makes only a small subtraction happen, so real pixel values change only slightly and Poisson-noise calculations remain well behaved.
+:   If `True`, subtract the first zero value from all zero values before applying them. `True` is the default behavior to follow IRAF. The first zero offset becomes zero; other offsets remain relative to it and can still be large.
 
 <code>[**scale_to_0th**]{.parameter-name} [:]{.parameter-annotation-sep} [bool]{.parameter-annotation} [ = ]{.parameter-default-sep} [True]{.parameter-default}</code>
 
-:   If `True`, divide all scale values by the first scale value before applying them. `True` is the default behavior to follow IRAF. Setting this to `True` makes only a small division happen, so real pixel values change only slightly and Poisson-noise calculations remain well behaved.
+:   If `True`, divide all scale values by the first scale value before applying them. `True` is the default behavior to follow IRAF. The first divisor becomes one; other divisors remain relative to it and can still differ substantially.
 
 <code>[**zero_sigclip_kwargs**]{.parameter-name} [:]{.parameter-annotation-sep} [dict or None]{.parameter-annotation} [ = ]{.parameter-default-sep} [None]{.parameter-default}</code>
 

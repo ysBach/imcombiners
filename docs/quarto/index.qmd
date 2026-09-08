@@ -8,26 +8,14 @@ title: "imcombiners"
 
 **Image + Combiner + rs (Rust) = `imcombiners` = `imc`**
 
-Originally this package was developed with astronomical image combinations in mind, but it is designed to be general-purpose and should be useful for any stack combination and pixel rejection task.
-
-## 0. Some Historical Notes
-
-The skeleton of this package started in `ysfitsutilpy.imutil` around 2019-2020,
-after repeated astronomy image-reduction workflows showed that existing
-Astropy/`ccdproc` paths were not fast enough to replace IRAF `IMCOMBINE` in
-some pipelines. Later prototypes explored `numba`, but the final implementation
-uses Rust for the core kernels.
-
-The project aims to provide a modern Python API around fast Rust kernels, with
-IRAF `IMCOMBINE` compatibility where that behavior is useful for reproducible
-astronomical reductions.
+`imcombiners` combines astronomical image stacks with pixel rejection,
+normalization, masks, and diagnostics. It also accepts stacks with arbitrary
+trailing dimensions and supports IRAF `IMCOMBINE` compatibility settings.
 
 The package has four usage modes: **Standard Combiner**, **compact ndcombine() wrapper**, **Chained Combiner**, and **direct kernel calls**. Start with Standard Combiner for ordinary Python workflows; use direct kernel calls only when you are building a custom high-throughput layer.
 
-The package also treats reproducibility as one of the most important targets.
-Where IRAF compatibility is supported, tests compare `imc` results against
-IRAF. Other comparison tests use strict assertions against Astropy/NumPy or
-`ccdproc` reference outputs where appropriate.
+Compatibility tests compare supported combinations and rejection settings
+against IRAF, Astropy/NumPy, and `ccdproc` reference outputs.
 
 
 ## 1. First Look
@@ -67,8 +55,8 @@ Use the public API at the level that matches your workflow:
 | **Chained Combiner** | You need retained masks, clipping bounds, iteration counts, or step-by-step diagnostics. |
 | **direct kernel calls** | You have already prepared arrays and want focused imcombine primitives such as `imck.sigclip_combine(...)` or `imck.nanaverage(...)`. |
 
-All four modes share the same Rust core. Standard Combiner is the main
-recommended path in these tutorials. Chained Combiner does more work because it
+Standard Combiner is the recommended path in these tutorials.
+Chained Combiner does more work because it
 retains state; direct kernel calls are for callers who know which validation,
 copying, diagnostics, and object construction they can safely skip.
 
@@ -113,14 +101,14 @@ cargo doc --no-default-features --open
 | `MinMaxClip`  | one-pass  | reject N lowest + N highest                |
 | `PClip`   | one-pass  | IRAF-style rank-offset percentile clipping |
 
-Iterative sigma, CCD, and linear clipping recompute the clipping center from the current survivors each pass. `LinearClip(maxiters=1)` preserves the historical single-pass behavior; set a larger `maxiters` to iterate. IRAF-like `nkeep` rollback is controlled with `revert_on_nkeep=True`, which is the default safety mode; set it to `False` only for strict clipping that may leave fewer than `nkeep` samples. Rejection centers accept `mean`, `median`/`med`, and lower median (`lmedian`/`lmed`).
+Iterative sigma, CCD, and linear clipping recompute the clipping center from the current survivors each pass. `LinearClip(maxiters=1)` runs one pass; set a larger `maxiters` to iterate. IRAF-like `nkeep` rollback is controlled with `revert_on_nkeep=True`, which is the default safety mode; set it to `False` only for strict clipping that may leave fewer than `nkeep` samples. Rejection centers accept `mean`, `median`/`med`, and lower median (`lmedian`/`lmed`).
 
 ## 5. Conventions
 
 * Stacks are `(N, *spatial)`. Combination and rejection always run along the **stack axis** (axis 0) and return `(*spatial)`.
 * Terminology: the **stack axis** is axis 0 (`N`). An **output element** is one location in `(*spatial)`, such as one image pixel. Diagnostics shaped `(N, *spatial)` are per-sample; diagnostics shaped `(*spatial)` are per-output-element. Documentation avoids using "column" for axis-0 stacks because CCD images already use row/column for spatial axes.
-* Accepted public input dtypes are `uint8`, `uint16`, `int16`, `int32`, `float32`, and `float64`. Pure stack reductions delegate to `reducers`: computed integer statistics such as `mean`, `median`, `sum`, and `variance` follow `reducers`/NumPy-style promotion to `float64`, while exact selectors such as `min`, `max`, and `lmedian` preserve integer dtype. Masking, rejection, zero/scale, and fused-kernel workflows still use imcombiners' floating workspace (`uint8`, `uint16`, and `int16` to `float32`; `int32` to `float64`). Other dtypes are not silently cast.
-* `NaN` and `inf` values are treated as masked by imcombiners stack reductions. This intentionally differs from NumPy and the default `reducers.nan*` behavior for `inf`; use `ignore_inf=True` with `reducers` to match imcombiners.
+* Accepted public input dtypes are `uint8`, `uint16`, `int16`, `int32`, `float32`, and `float64`. Pure stack reductions such as `mean`, `median`, `sum`, and `variance` return `float64` for integer inputs; exact selectors such as `min`, `max`, and `lmedian` preserve integer dtype. Masking, rejection, zero/scale, and combined rejection/reduction use a floating workspace (`uint8`, `uint16`, and `int16` to `float32`; `int32` to `float64`). Other dtypes are not silently cast.
+* Stack reductions exclude both `NaN` and `inf`. For example, the mean of `[1, inf, 3]` is `2`.
 * A **kernel** is a function in `import imcombiners.kernels as imck` that directly uses Rust to compute a result from input arrays.
 * Variance is available as `Combiner(...).variance(ddof=...)` or the aliases `combine="variance"` / `"var"`. It is computed from final valid values: `np.nanvar(arr_eff, axis=0, ddof=ddof)`. `np.sqrt(var)` describes scatter across retained samples, not the uncertainty of the combined image.
 * Rejection kernels return a 6-tuple `(mask_rej, std, low, upp, nit, output_flags)` where `std` is the clipping spread for SigClip and reference noise for CCDClip (`None` for algorithms without a spread diagnostic). `output_flags=0` means normal completion and nonzero status bits are a bit-OR of `1=pre-masked input`, `2=maxiters hit`, `4=nkeep hit`, `8=maxrej hit`, and `16=grow added rejected samples`.
@@ -129,7 +117,12 @@ Iterative sigma, CCD, and linear clipping recompute the clipping center from the
 
 ## 6. Memory
 
-The current implementation works on full arrays. For a `float32` input stack with size `X = stack.nbytes`, pure combine methods need little extra memory beyond the output. Rejection workflows typically need a boolean rejection mask and a NaN-filled working copy, so plan for roughly `2.5X` total memory. Zero/scale plus rejection can require about `3X` total, and integer inputs entering those workflows are first promoted to a floating workspace. Spatial chunking is planned for memory-constrained large stacks.
+The implementation works on full arrays. Memory depends on dtype promotion,
+workspace ownership, normalization, and requested diagnostics. `Combiner`
+copies its workspace by default; supported output-only rejection avoids a
+stack-sized rejection-mask result, while diagnostic paths retain masks and
+per-pixel products. Measure peak memory for the actual pipeline; fixed
+multiples of `stack.nbytes` are not guaranteed. Spatial chunking is not exposed.
 
 ## 7. Performance
 
@@ -145,4 +138,4 @@ The detailed performance model lives in [How To Get Maximum Performance](perform
 - [API Choice](performance/max-performance.qmd#api-choice) explains when Standard Combiner, `ndcombine()`, Chained Combiner, and direct kernel calls differ in requested work.
 - [Workspace Requirements](performance/max-performance.qmd#workspace-requirements), [Why The Stack Axis Is First](performance/max-performance.qmd#why-the-stack-axis-is-first), and [Thread Tuning](performance/max-performance.qmd#thread-tuning) cover layout and tuning.
 
-Recorded local imcombiners benchmark tables are in [2-D Image Benchmarks](performance/image-benchmarks.qmd). Generic 1-D reduction benchmarks now belong to the companion `reducers` package.
+Measured image-combination results are in [2-D Image Benchmarks](performance/image-benchmarks.qmd).

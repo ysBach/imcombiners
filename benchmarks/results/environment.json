@@ -1,0 +1,156 @@
+{
+  "date_utc": "2026-09-08T07:32:24.186030+00:00",
+  "host": {
+    "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "logical_cpus": 14,
+    "python": "3.13.11"
+  },
+  "packages": {
+    "imcombiners": "0.1.2",
+    "reducers": "0.4.0",
+    "numpy": "2.5.2",
+    "astropy": "7.2.0",
+    "bottleneck": "1.6.0",
+    "ccdproc": "2.5.1",
+    "fitsio": "1.3.0",
+    "matplotlib": "3.10.9"
+  },
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)\nbinary: rustc\ncommit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96\ncommit-date: 2026-05-25\nhost: aarch64-apple-darwin\nrelease: 1.96.0\nLLVM version: 22.1.2",
+  "binaries_sha256": {
+    "imcombiners": "66d371324a6787a5424979bbed6f4cb952bc15dc1dcd20e308ea4b21627ff1f5",
+    "reducers": "321f0cc9414139cbc38bd34fe78ee3937e045e69aea2a08b4d9a9d20e01f66f0"
+  },
+  "wheels_sha256": {
+    "reducers-0.4.0-cp310-abi3-macosx_11_0_arm64.whl": "e12936635c9eea8f7e1038bcbd85ea3106f2484e05bee0d4dd26dd186ddd4644",
+    "imcombiners-0.1.2-cp310-abi3-macosx_11_0_arm64.whl": "9af3bfa43962aca7d91bd4427864165298f561227a52a071bfe5de4fce400c45"
+  },
+  "production_source_sha256": {
+    "imcombiners": "2d7f2b1ebdee36278b3965afa9548f8089bb742fcd09ac74b8a0da85418ca7a3",
+    "reducers": "36f530c2b63f418bdf9e7c7b11892a2e45b5abd0be6cb2815ad3bf23979b57c9"
+  },
+  "source_digest_method": "SHA256 of sorted relative-path + space + file-SHA256 lines, joined by LF without trailing LF; Cargo.toml, Cargo.lock, pyproject.toml, build.rs if present, src/**/*.rs and python/**/*.py.",
+  "environment": {
+    "RAYON_NUM_THREADS": "14",
+    "REDUCERS_IGNORE_TUNED_GRAINS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1"
+  },
+  "reducers_parallel_grains": {
+    "axis_order_median": 1024,
+    "axis_order_percentile": 1024,
+    "axis_scan_nan": 262144,
+    "axis_scan_plain": 262144,
+    "axis_scan_var": 262144,
+    "axis_weighted": 262144,
+    "minmax_1d": 65536
+  },
+  "imcombiners_compiled_reducers": "0.4.0",
+  "runs": [
+    {
+      "name": "image-combine",
+      "started_utc": "2026-09-08T07:38:03.024360+00:00",
+      "completed_utc": "2026-09-08T07:41:33.996239+00:00",
+      "seconds": 210.971879,
+      "exit_code": 0,
+      "command": [
+        "python",
+        "benchmarks/benchmark_combine.py",
+        "--height",
+        "512",
+        "--width",
+        "512",
+        "--repeats",
+        "5",
+        "--warmups",
+        "1"
+      ],
+      "environment_overrides": {},
+      "output_sha256": "b98812be14ee669ef2f39482aaef57b44f950418d58ccecbdd22245b23b70e04"
+    },
+    {
+      "name": "iraf",
+      "started_utc": "2026-09-08T07:41:33.996718+00:00",
+      "completed_utc": "2026-09-08T07:42:12.868672+00:00",
+      "seconds": 38.871954,
+      "exit_code": 0,
+      "command": [
+        "python",
+        "benchmarks/IRAF/scripts/benchmark_iraf.py",
+        "--width",
+        "512",
+        "--height",
+        "512",
+        "--repeats",
+        "3",
+        "--iraf-root",
+        "<IRAF_ROOT>",
+        "--ecl",
+        "<IRAF_ROOT>/bin.macos64/ecl.e",
+        "--output",
+        "<output>/iraf.md"
+      ],
+      "environment_overrides": {},
+      "output_sha256": "082029e02d403339f476e6ce209fe87877949553d5552d36e6a60cb86faaaf37"
+    }
+  ],
+  "production_sources_unchanged_during_run": true,
+  "artifacts": {
+    "benchmarks/results/image-combine.md": "cf6fc1d570ce2fe427e8b678534c938581174ded015107e755138bcf5b93f3d8",
+    "benchmarks/results/iraf.md": "a15064ed2566f299050e9e27cf111e327fca8f5cdf3210d53c6b0f31b568f9c5",
+    "benchmarks/results/performance-guide.json": "1f42f021e34206325841552fe13782f9925c56df9ee9ea3d888bb3f42c1fa57c"
+  },
+  "publication_transformations": [
+    "Image/IRAF heading levels adjusted for documentation includes; duplicated method preambles omitted; Python executable paths omitted.",
+    "Image notes include the measured nkeep=0 setting."
+  ],
+  "validation": {
+    "image_scenarios": 80,
+    "iraf_cases": 96,
+    "all_benchmark_exit_codes": 0,
+    "performance_guide_cells_executed": 7,
+    "documentation_render_method": "IPython cell execution and Quarto 1.9.37 rendering.",
+    "rendered_image_and_iraf_timing_rows": 176
+  },
+  "benchmark_source_sha256": {
+    "benchmarks/benchmark_combine.py": "e53f2942a0ae77f4120fd824cac378ada10d29971eff3d23ecc5bdaeed7cdb13",
+    "benchmarks/_environment.py": "769e1c141a9426cf97cb209233530ea72580ac96fcc1da6285fbead4e58c9395",
+    "benchmarks/IRAF/scripts/benchmark_iraf.py": "c54195d2e37235bfb593a016c3baa360ed97b7a5328c674d7a0c873dfc68d374",
+    "benchmarks/IRAF/scripts/make_inputs.py": "4da35afe6a362cd67987ef56f7bb46582ceb56f0cfd1a14d93dfbbdf18fef32a"
+  },
+  "published_benchmark_source_sha256": {
+    "benchmarks/benchmark_combine.py": "72c2c332129a532d7be16f9e8aefb3ff06fbaad04100c5f0414562a99c83391b",
+    "benchmarks/_environment.py": "8d82db5ad03d4033abc4d156267e772d798314d09dca58019c3f777ea9108458",
+    "benchmarks/IRAF/scripts/benchmark_iraf.py": "c54195d2e37235bfb593a016c3baa360ed97b7a5328c674d7a0c873dfc68d374",
+    "benchmarks/IRAF/scripts/make_inputs.py": "4da35afe6a362cd67987ef56f7bb46582ceb56f0cfd1a14d93dfbbdf18fef32a"
+  },
+  "iraf_binaries_sha256": {
+    "bin.macos64/ecl.e": "4471ab6ff5399f83fc2fe464ad636f8f77cf177dcb6221f68bb6eb2ffcd283ea",
+    "bin.macos64/x_images.e": "831c0888148dd1c86522645b1a30ea94a9d730ad73a6eff3ade1435dc4172126"
+  },
+  "build_commands": [
+    [
+      "maturin",
+      "build",
+      "--release",
+      "--locked",
+      "--offline",
+      "--manifest-path",
+      "../reducers/Cargo.toml",
+      "--out",
+      "<wheels>"
+    ],
+    [
+      "maturin",
+      "build",
+      "--release",
+      "--locked",
+      "--offline",
+      "--out",
+      "<wheels>"
+    ]
+  ]
+}

@@ -25,7 +25,7 @@ IRAF-style percentile clipping at each pixel (1-D output-only variant).
 
 :   Input mask; `True` means already masked. Must have shape ``(N,)``.
 
-<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [str]{.parameter-annotation}</code>
+<code>[**combine**]{.parameter-name} [:]{.parameter-annotation-sep} [{\'mean\', \'median\'}]{.parameter-annotation}</code>
 
 :   Output combine method evaluated after rejection. Fused combine kernels support `"mean"`, `"average"`, `"avg"`, `"median"`, and `"med"`.
 
