@@ -2,40 +2,7 @@
 
 All notable changes to `imcombiners`. This project follows [Semantic Versioning](https://semver.org).
 
-## Unreleased
-
-* Scale-only normalization, such as `zero=None, scale=[1, 2]`, copied the
-  full stack before division; division now allocates its output directly,
-  preserving input arrays, masks, and dtype promotion.
-* Thread benchmarks accepted any nonempty output; they now check shape and
-  values against NumPy/Astropy before timing. Standalone image reports now
-  include shape, repeats, warmups, tolerances, and thread environment settings.
-* Generated API pages showed `diagnostics=None` and `threshold(upp=-inf)`;
-  they now preserve the actual defaults, `"simple"` and `np.inf`, and parameter
-  choices. Ownership, growth, normalization, and performance descriptions now
-  match the implementation. `make docs-tutorials` used a missing profile; it
-  now executes the tutorial files, and `DOCS_PYTHON` selects an existing environment.
-* Update the reducers dependency from 0.3.x to `>=0.4.0`; generic sigma clipping
-  now uses its `axis_order_median` thread-grain setting.
-* Normalization `zero="mean"` on `[1, inf]` previously failed; it now gives `1`.
-  `zero="median"` on `[1e308, 1e308]` previously overflowed and failed; it now
-  gives `1e308`. Plain statistics skip both NaN and infinities.
-* Sigma-clipped normalization now accumulates rejections. For `[0, 1, 3, 7, 8]`
-  with `sigma=(0.5, 1.5)`, `zero="sigclip_mean"` previously re-admitted `8` and
-  returned `8`; it now returns `7`. Zero spread now runs the residual
-  test instead of stopping early; floating-point underflow still applies.
-* Summation order changes the rounding of selected reductions.
-  For `[1e16, 1, -1e16, 1, 1]`, CCD mean with `maxiters=0` changes from `0.4` to
-  `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`.
-  Rust reduction and mask-growth adapters reject Fortran-order views instead
-  of misreading them.
-* Image benchmark pages duplicated timing tables; they now include the saved
-  image and IRAF reports with their measured settings.
-* API and benchmark docs described implementation history; they now state
-  current behavior, such as `float64` weighted-average outputs, and measurement
-  methods.
-
-## [0.1.2] — 2026-09-06
+## [0.1.2] — 2026-11-12
 
 ### Fixed
 * Use reducers' stable variance and overflow-safe median arithmetic in rejection.
@@ -44,15 +11,49 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
 * Ignore `ddof` for MAD clipping; repair opt-in IRAF and performance validation.
 * Synchronize API documentation and tutorials, including equations, defaults,
   mask/growth semantics, and the limits of IRAF compatibility.
+* Scale-only normalization, such as `zero=None, scale=[1, 2]`, copied the
+  full stack before division; division now allocates its output directly,
+  preserving input arrays, masks, and dtype promotion.
+* Normalization `zero="mean"` on `[1, inf]` previously failed; it now gives `1`.
+  `zero="median"` on `[1e308, 1e308]` previously overflowed and failed; it now
+  gives `1e308`. Plain statistics skip both NaN and infinities.
+* Sigma-clipped normalization now accumulates rejections. For `[0, 1, 3, 7, 8]`
+  with `sigma=(0.5, 1.5)`, `zero="sigclip_mean"` previously re-admitted `8` and
+  returned `8`; it now returns `7`. Zero spread now runs the residual
+  test instead of stopping early; floating-point underflow still applies.
+* Thread benchmarks accepted any nonempty output; they now check shape and
+  values against NumPy/Astropy before timing. Standalone image reports now
+  include shape, repeats, warmups, tolerances, and thread environment settings.
+* Generated API pages showed `diagnostics=None` and `threshold(upp=-inf)`;
+  they now preserve the actual defaults, `"simple"` and `np.inf`, and parameter
+  choices. Ownership, growth, normalization, and performance descriptions now
+  match the implementation. `make docs-tutorials` used a missing profile; it
+  now executes the tutorial files, and `DOCS_PYTHON` selects an existing environment.
+* Image benchmark pages duplicated timing tables; they now include the saved
+  image and IRAF reports with their measured settings.
+* API and benchmark docs described implementation history; they now state
+  current behavior, such as `float64` weighted-average outputs, and measurement
+  methods.
 
 ### Changed
 * Simplify rejection parallel dispatch without changing its crossover threshold.
 * Update Rust dependencies to PyO3 0.29, numpy 0.29, ndarray 0.17, and reducers
-  0.3.2. Record compiled reducers provenance separately from Python metadata.
+  0.4.0. Record compiled reducers provenance separately from Python metadata.
+* Require `reducers>=0.4.0`; generic sigma clipping now uses its
+  `axis_order_median` thread-grain setting.
+* Rust builds required a neighboring `../reducers` checkout; now use the
+  published `reducers 0.4.0` crate with registry provenance in `Cargo.lock`.
+* Require `astro-ndslice>=0.4`. Development installs used `astro-ndslice 0.2`
+  despite the current 0.4 checkout; uv now resolves it from the editable sibling.
 * Publish Python wheels/source distributions and the Rust crate automatically
   from matching `v*` tags after release checks pass.
 
 ### Compatibility
+* Summation order changes the rounding of selected reductions.
+  For `[1e16, 1, -1e16, 1, 1]`, CCD mean with `maxiters=0` changes from `0.4` to
+  `0.2`; MinMax mean with no rejection changes from `0.0` to `0.6`.
+  Rust reduction and mask-growth adapters reject Fortran-order views instead
+  of misreading them.
 * Use `diagnostics="simple"` or `"full"` instead of the removed `full=` alias.
 * Generic reductions belong in `reducers`; use `Combiner` or `ndcombine` for
   image-stack workflows rather than removed generic kernel aliases.
