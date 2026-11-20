@@ -2,6 +2,11 @@
 
 All notable changes to `imcombiners`. This project follows [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+* Declare BSD-3-Clause in the Python and Rust package metadata to match the project license.
+
 ## [0.1.2] — 2026-11-12
 
 ### Fixed
