@@ -574,8 +574,10 @@ class Combiner:
 
         ``rejector`` is any :class:`~imcombiners._rejectors.Rejector` subclass
         (``SigClip``, ``CcdClip``, ``LinearClip``, ``MinMaxClip``, ``PClip``).
-        If `grow` is not `None`, the rejection mask is grown spatially within
-        each input plane before it is merged into the running mask.
+        If `grow` is not `None`, the samples that this rejector itself removed
+        are grown spatially within each input plane before the result is
+        merged into the running mask. Samples already in ``self.mask`` and
+        non-finite samples do not seed growth.
         ``self.mask_rej.sum(axis=0)`` counts marked samples, which can include
         prior masks and non-finite inputs as well as new rejections and growth.
         With full diagnostics, `SampleFlags.ALGORITHM` identifies new algorithm
@@ -698,6 +700,8 @@ class Combiner:
                 mask_rej.reshape(n, *ts),
                 output_flags.reshape(ts),
                 effective_grow,
+                arr=self.arr,
+                mask=self.mask,
                 validate=self._validate,
             )
             mask_rej = mask_rej.reshape(self.arr.shape)

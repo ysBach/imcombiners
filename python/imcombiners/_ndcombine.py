@@ -334,9 +334,10 @@ def ndcombine(
     grow : float or None, optional
         Non-negative radius in pixels used to grow `mask_rej` spatially after
         rejection. Axis 0 is the stack axis and is never grown across. `None`
-        disables growth and skips the extra calculation. Growth expands all
-        entries in the returned rejection mask, including input masks,
-        threshold exclusions, and non-finite samples.
+        disables growth and skips the extra calculation. Only samples removed
+        by the rejection algorithm seed growth, as in IRAF; input-masked,
+        threshold-excluded, and non-finite samples stay marked but are not
+        grown.
     diagnostics : {None, "simple", "full"}, optional
         Diagnostic product level. `None` returns only the combined image and
         keeps the fused output-only fast paths. `"simple"` returns the combined
@@ -718,11 +719,15 @@ def ndcombine(
                     spatial_mask,
                     output_flags.reshape(trailing),
                     grow,
+                    arr=arr_zs,
+                    mask=mask_pre,
                     validate=validate,
                 )
                 output_flags = output_flags.reshape(arr.shape[1:])
             else:
-                spatial_mask = kernels.grow_mask(spatial_mask, grow, validate=validate)
+                spatial_mask = kernels._grow_rejection_mask_only(
+                    spatial_mask, grow, arr=arr_zs, mask=mask_pre, validate=validate
+                )
             mask_rej = spatial_mask.reshape(arr.shape)
 
     if want_sample_flags:

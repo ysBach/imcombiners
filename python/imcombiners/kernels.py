@@ -79,17 +79,34 @@ __all__ = [
 ]
 
 
+def _algorithm_rejections(
+    mask_rej: np.ndarray, arr: np.ndarray, mask: np.ndarray | None
+) -> np.ndarray:
+    """Return the `mask_rej` entries set by the rejection algorithm itself.
+
+    Samples in `mask` (input or threshold masks, earlier rejections) and
+    non-finite samples are excluded, as for `SampleFlags.ALGORITHM`.
+    """
+    unavailable = ~np.isfinite(arr)
+    if mask is not None:
+        unavailable |= mask
+    return mask_rej & ~unavailable.reshape(mask_rej.shape)
+
+
 def _grow_rejection_mask(
     mask_rej: np.ndarray,
     output_flags: np.ndarray,
     grow: float | None,
     *,
+    arr: np.ndarray,
+    mask: np.ndarray | None,
     validate: bool,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Grow a rejection mask and set output_flags bit 16 where growth added samples."""
+    """Grow algorithm rejections and set output_flags bit 16 where growth added."""
     if grow is None:
         return mask_rej, output_flags
-    grown = grow_mask(mask_rej, grow, validate=validate)
+    seeds = _algorithm_rejections(mask_rej, arr, mask)
+    grown = grow_mask(seeds, grow, validate=validate) | mask_rej
     added = grown & ~mask_rej
     if np.any(added):
         output_flags = output_flags.copy()
@@ -101,12 +118,15 @@ def _grow_rejection_mask_only(
     mask_rej: np.ndarray,
     grow: float | None,
     *,
+    arr: np.ndarray,
+    mask: np.ndarray | None,
     validate: bool,
 ) -> np.ndarray:
-    """Grow a rejection mask without allocating diagnostic output_flags maps."""
+    """Grow algorithm rejections without allocating output_flags maps."""
     if grow is None:
         return mask_rej
-    return grow_mask(mask_rej, grow, validate=validate)
+    seeds = _algorithm_rejections(mask_rej, arr, mask)
+    return grow_mask(seeds, grow, validate=validate) | mask_rej
 
 
 # ---- combine ------------------------------------------------------------------------
@@ -291,7 +311,7 @@ def sigclip(
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
     mask_rej, output_flags = _grow_rejection_mask(
-        mask_rej, output_flags, grow, validate=validate
+        mask_rej, output_flags, grow, arr=arr, mask=mask, validate=validate
     )
     return (
         mask_rej,
@@ -373,7 +393,9 @@ def sigclip_mask(
         revert_on_nkeep=revert_on_nkeep,
         validate=validate,
     ).reshape(orig_shape)
-    return _grow_rejection_mask_only(mask_rej, grow, validate=validate)
+    return _grow_rejection_mask_only(
+        mask_rej, grow, arr=arr, mask=mask, validate=validate
+    )
 
 
 def sigclip_mask_1d(
@@ -590,7 +612,7 @@ def ccdclip(
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
     mask_rej, output_flags = _grow_rejection_mask(
-        mask_rej, output_flags, grow, validate=validate
+        mask_rej, output_flags, grow, arr=arr, mask=mask, validate=validate
     )
     return (
         mask_rej,
@@ -698,7 +720,9 @@ def ccdclip_mask(
         gain=float(gain),
         validate=bool(validate),
     ).reshape(orig_shape)
-    return _grow_rejection_mask_only(mask_rej, grow, validate=validate)
+    return _grow_rejection_mask_only(
+        mask_rej, grow, arr=arr, mask=mask, validate=validate
+    )
 
 
 def ccdclip_mask_1d(
@@ -982,7 +1006,7 @@ def linearclip(
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
     mask_rej, output_flags = _grow_rejection_mask(
-        mask_rej, output_flags, grow, validate=validate
+        mask_rej, output_flags, grow, arr=arr, mask=mask, validate=validate
     )
     return (
         mask_rej,
@@ -1103,7 +1127,7 @@ def minmax(
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
     mask_rej, output_flags = _grow_rejection_mask(
-        mask_rej, output_flags, grow, validate=validate
+        mask_rej, output_flags, grow, arr=arr, mask=mask, validate=validate
     )
     return (
         mask_rej,
@@ -1162,7 +1186,9 @@ def minmax_mask(
         n_max=_resolve_minmax_count(n_max, "n_max", N),
         validate=bool(validate),
     ).reshape(orig_shape)
-    return _grow_rejection_mask_only(mask_rej, grow, validate=validate)
+    return _grow_rejection_mask_only(
+        mask_rej, grow, arr=arr, mask=mask, validate=validate
+    )
 
 
 def minmax_mask_1d(
@@ -1274,7 +1300,7 @@ def pclip(
     mask_rej = mask_rej.reshape(orig_shape)
     output_flags = output_flags.reshape(trailing)
     mask_rej, output_flags = _grow_rejection_mask(
-        mask_rej, output_flags, grow, validate=validate
+        mask_rej, output_flags, grow, arr=arr, mask=mask, validate=validate
     )
     return (
         mask_rej,
@@ -1341,7 +1367,9 @@ def pclip_mask(
         nkeep=int(nkeep),
         validate=bool(validate),
     ).reshape(orig_shape)
-    return _grow_rejection_mask_only(mask_rej, grow, validate=validate)
+    return _grow_rejection_mask_only(
+        mask_rej, grow, arr=arr, mask=mask, validate=validate
+    )
 
 
 def pclip_mask_1d(

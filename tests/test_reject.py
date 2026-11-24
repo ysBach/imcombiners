@@ -739,6 +739,61 @@ def test_ndcombine_grow_changes_only_neighbors_of_rejected_samples():
     np.testing.assert_allclose(out_grow[1, 2], ordinary_series[1:].mean(), rtol=1e-6)
 
 
+def _grow_seed_case():
+    """Return a 9-plane stack with one outlier and three prior exclusions."""
+    stack = np.broadcast_to(np.arange(9.0)[:, None, None], (9, 7, 7)).copy()
+    stack[0, 1, 1] = 1000.0
+    stack[2, 3, 5] = -50.0
+    stack[4, 5, 1] = np.nan
+    mask = np.zeros(stack.shape, dtype=bool)
+    mask[:, 5, 5] = True
+    expected_mask = mask.copy()
+    expected_mask[2, 3, 5] = expected_mask[4, 5, 1] = True
+    expected_mask[0, [0, 1, 1, 1, 2], [1, 0, 1, 2, 1]] = True
+    expected = np.full((7, 7), 4.0)
+    expected[[0, 1, 1, 1, 2], [1, 0, 1, 2, 1]] = 4.5
+    expected[3, 5] = 4.25
+    expected[5, 5] = np.nan
+    return stack, mask, expected_mask, expected
+
+
+@pytest.mark.parametrize("diagnostics", [None, "simple", "full"])
+def test_ndcombine_grow_seeds_only_algorithm_rejections(diagnostics):
+    stack, mask, expected_mask, expected = _grow_seed_case()
+
+    result = ndcombine(
+        stack,
+        mask=mask,
+        thresholds=(-10.0, 2000.0),
+        reject="sigclip",
+        sigma=2.5,
+        grow=1,
+        diagnostics=diagnostics,
+    )
+
+    combined = result if diagnostics is None else result[0]
+    np.testing.assert_array_equal(combined, expected)
+    if diagnostics is not None:
+        np.testing.assert_array_equal(result[1], expected_mask)
+
+
+def test_combiner_grow_seeds_only_algorithm_rejections():
+    stack, mask, expected_mask, expected = _grow_seed_case()
+
+    chained = (
+        Combiner(stack, mask=mask)
+        .threshold(-10.0, 2000.0)
+        .reject(SigClip(sigma=2.5), grow=1)
+    )
+    inline = Combiner(stack, mask=mask).combine(
+        "mean", thresholds=(-10.0, 2000.0), rejectors=[SigClip(sigma=2.5, grow=1)]
+    )
+
+    np.testing.assert_array_equal(chained.mask_rej, expected_mask)
+    np.testing.assert_array_equal(chained.combine("mean"), expected)
+    np.testing.assert_array_equal(inline, expected)
+
+
 def test_direct_rejection_kernel_grow_sets_code_bit():
     arr = np.ones((10, 5, 5), dtype=np.float32)
     arr[0, 2, 2] = 100.0

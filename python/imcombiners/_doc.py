@@ -35,7 +35,9 @@ _MASK_PARAM_1D = """mask : ndarray of bool, optional
 _GROW_PARAM = """grow : float or None, optional
     Optional radius in pixels used to grow `mask_rej` spatially after
     rejection. Axis 0 is the stack axis and is never grown across. `None`
-    disables growth and skips the extra calculation."""
+    disables growth and skips the extra calculation. Only samples removed by
+    the rejection algorithm seed growth, as in IRAF; samples in `mask` and
+    non-finite samples stay marked but are not grown."""
 
 _REJECTION_TUTORIAL = (
     "For derivations and worked examples, see the [Rejection Methods tutorial]"
