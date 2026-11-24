@@ -26,6 +26,19 @@ def _numpy_lmedian(arr, axis=0):
     return np.sort(arr, axis=0)[(arr.shape[0] - 1) // 2]
 
 
+@pytest.mark.parametrize("diagnostics", [None, "simple", "full"])
+def test_ndcombine_grows_on_original_spatial_axes(diagnostics):
+    stack = np.broadcast_to(np.arange(8.0)[:, None, None, None], (8, 3, 4, 5)).copy()
+    stack[7, 1, 2, 2] = 1000
+    result = ndcombine(
+        stack, reject="sigclip", sigma=2, grow=1, diagnostics=diagnostics
+    )
+    z, y, x = np.ogrid[:3, :4, :5]
+    rejected = (z - 1) ** 2 + (y - 2) ** 2 + (x - 2) ** 2 <= 1
+    combined = result if diagnostics is None else result[0]
+    np.testing.assert_array_equal(combined, np.where(rejected, 3.0, 3.5))
+
+
 def test_ndcombine_ccdclip_uses_iraf_sigscale_gate_for_noise_vectors():
     scales = np.array([1.0, 1.0, 1.0, 1.0, 2.0])
     zeros = np.zeros(5)

@@ -475,7 +475,6 @@ def ndcombine(
                     mask=mask_pre,
                     n_min=n_minmax[0],
                     n_max=n_minmax[1],
-                    grow=grow,
                     validate=validate,
                 )
         elif rj == "pclip":
@@ -509,7 +508,6 @@ def ndcombine(
                     frac=pclip,
                     sigma=sigma,
                     nkeep=nkeep,
-                    grow=grow,
                     validate=validate,
                 )
         elif rj == "sigclip":
@@ -572,7 +570,6 @@ def ndcombine(
                     cenfunc=cenfunc,
                     clip_cen=clip_cen,
                     revert_on_nkeep=revert_on_nkeep,
-                    grow=grow,
                     validate=validate,
                 )
         elif rj == "ccdclip":
@@ -697,23 +694,25 @@ def ndcombine(
                     snoise=snoise,
                     scales=ccd_scales,
                     zeros=ccd_zeros,
-                    grow=grow,
                     validate=validate,
                 )
         else:
             raise ValueError(f"unknown reject method: {reject}")
 
         sample_mask_rej = None if mask_rej is None else mask_rej.copy()
-
-        if want_diagnostics and grow is not None:
-            mask_rej, output_flags = kernels._grow_rejection_mask(
-                mask_rej.reshape(orig_shape),
-                output_flags.reshape(trailing),
-                grow,
-                validate=validate,
-            )
-            mask_rej = mask_rej.reshape(arr.shape)
-            output_flags = output_flags.reshape(arr.shape[1:])
+        if grow is not None:
+            spatial_mask = mask_rej.reshape(orig_shape)
+            if want_diagnostics:
+                spatial_mask, output_flags = kernels._grow_rejection_mask(
+                    spatial_mask,
+                    output_flags.reshape(trailing),
+                    grow,
+                    validate=validate,
+                )
+                output_flags = output_flags.reshape(arr.shape[1:])
+            else:
+                spatial_mask = kernels.grow_mask(spatial_mask, grow, validate=validate)
+            mask_rej = spatial_mask.reshape(arr.shape)
 
     if want_sample_flags:
         sample_flags = sample_flags_array(
