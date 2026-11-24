@@ -117,7 +117,7 @@ def ndcombine(
     revert_on_nkeep: bool = ...,
     grow: float | None = ...,
     diagnostics: None = ...,
-    sigscale: float = ...,
+    sigscale: float | None = ...,
     validate: bool = ...,
 ) -> np.ndarray: ...
 
@@ -151,7 +151,7 @@ def ndcombine(
     revert_on_nkeep: bool = ...,
     grow: float | None = ...,
     diagnostics: Literal["simple"] = ...,
-    sigscale: float = ...,
+    sigscale: float | None = ...,
     validate: bool = ...,
 ) -> FullCombineResult: ...
 
@@ -185,7 +185,7 @@ def ndcombine(
     revert_on_nkeep: bool = ...,
     grow: float | None = ...,
     diagnostics: Literal["full"] = ...,
-    sigscale: float = ...,
+    sigscale: float | None = ...,
     validate: bool = ...,
 ) -> FullDiagnosticCombineResult: ...
 
@@ -218,7 +218,7 @@ def ndcombine(
     revert_on_nkeep: bool = True,
     grow: float | None = None,
     diagnostics: Diagnostics = None,
-    sigscale: float = 0.1,
+    sigscale: float | None = None,
     validate: bool = True,
 ) -> np.ndarray | FullCombineResult | FullDiagnosticCombineResult:
     """Combine an image stack with optional normalization and rejection.
@@ -342,10 +342,15 @@ def ndcombine(
         keeps the fused output-only fast paths. `"simple"` returns the combined
         image plus the existing per-output-element diagnostics. `"full"` returns the
         `"simple"` products plus a stack-shaped `uint8` `sample_flags` array.
-    sigscale : float, optional
-        IRAF scale gate for `"ccdclip"` noise corrections. Resolved per-image
-        zero/scale vectors are used only when a scale differs from one by more
-        than `sigscale`; `0.0` disables the correction.
+    sigscale : float or None, optional
+        Selects how `"ccdclip"` uses the applied per-image zero `Z_i` and
+        scale `S_i`. `None` (default) always evaluates the CCD noise at the
+        raw level ``S_i * c + Z_i`` and divides it by `S_i`, where `c` is the
+        clipping center in normalized units. A number selects IRAF's
+        `sigscale` gate for parity: `Z_i` and `S_i` are used only when the
+        scales differ from each other and at least one scale differs from one
+        by more than `sigscale` (IRAF default `0.1`); `0.0` never uses them.
+        `Z_i` must be a sky level that adds photon noise, not a pedestal.
     validate : bool, optional
         If `True`, validate public-boundary inputs. If `False`, callers must
         provide arrays with correct dimensionality, contiguity, dtype, mask
@@ -574,7 +579,11 @@ def ndcombine(
                 )
         elif rj == "ccdclip":
             gain = validate_positive_scalar("gain", gain) if validate else float(gain)
-            if validate and (not np.isfinite(sigscale) or sigscale < 0.0):
+            if (
+                validate
+                and sigscale is not None
+                and (not np.isfinite(sigscale) or sigscale < 0.0)
+            ):
                 raise ValueError("sigscale must be finite and non-negative")
             ccd_scales = ccd_zeros = None
             if z_vec is not None or s_vec is not None:
@@ -605,12 +614,14 @@ def ndcombine(
                         else np.asarray(z_vec, dtype=np.float64).reshape(n, -1)[:, 0]
                     )
                 )
-                doscale = bool(np.any(scales != scales[0]))
-                doscale1 = bool(
-                    doscale
-                    and sigscale != 0.0
-                    and np.any(np.abs(scales - 1.0) > sigscale)
-                )
+                if sigscale is None:
+                    doscale1 = bool(np.any(scales != 1.0) or np.any(zeros != 0.0))
+                else:
+                    doscale1 = bool(
+                        np.any(scales != scales[0])
+                        and sigscale != 0.0
+                        and np.any(np.abs(scales - 1.0) > sigscale)
+                    )
                 if doscale1:
                     ccd_scales = scales
                     ccd_zeros = zeros / scales

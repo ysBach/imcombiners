@@ -344,7 +344,14 @@ _REJECTOR_CLASS_DOCS = {
         "the CCD variance.\n"
         "scales, zeros : tuple of float or None\n"
         "    Noise-model vectors with one value per image. Scales must be "
-        "finite and positive; zeros must be finite. See Notes for units.",
+        "finite and positive; zeros must be finite. See Notes for units.\n"
+        "sigscale : float or None\n"
+        "    Used only when `Combiner` derives `scales` and `zeros` from its "
+        "applied zero/scale steps (both fields `None`). `None` always passes "
+        "them. A number selects IRAF's `sigscale` gate for parity: they are "
+        "passed only when the scales differ from each other and at least one "
+        "scale differs from one by more than `sigscale` (IRAF default `0.1`); "
+        "`0.0` never passes them.",
         _REJECTION_SPECS["ccdclip"][2],
     ),
     "LinearClip": (

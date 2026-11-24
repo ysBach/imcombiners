@@ -80,6 +80,36 @@ def test_combiner_chained_zero_scale_preserves_ccdclip_zero_units():
     assert not combiner.mask_rej[4, 0, 0]
 
 
+def test_combiner_ccdclip_noise_includes_zero_only_sky_offsets():
+    # Frame 1 sits 15 above the centre 10 at raw level 110: 1.43 true sigma.
+    zeros = np.array([0.0, 100.0, 200.0, 300.0, 400.0])
+    normalized = np.array([10.0, 25.0, 10.0, 10.0, 10.0]).reshape(5, 1, 1)
+    raw = normalized + zeros.reshape(5, 1, 1)
+    rejector = CcdClip(sigma=3.0, maxiters=1)
+    expected, *_ = imc.kernels.ccdclip(
+        normalized, sigma=3.0, maxiters=1, scales=np.ones(5), zeros=zeros
+    )
+
+    chained = Combiner(raw).zero_scale(zero=zeros).reject(rejector)
+    np.testing.assert_array_equal(chained.mask_rej, expected)
+    assert not chained.mask_rej[1, 0, 0]
+
+    fused = Combiner(raw).combine("mean", zero=zeros, rejectors=[rejector])
+    np.testing.assert_array_equal(fused, [[13.0]])
+
+
+def test_combiner_ccdclip_sigscale_keeps_iraf_gate():
+    zeros = np.array([0.0, 100.0, 200.0, 300.0, 400.0])
+    raw = np.array([10.0, 125.0, 210.0, 310.0, 410.0]).reshape(5, 1, 1)
+    gated = CcdClip(sigma=3.0, maxiters=1, sigscale=0.1)
+
+    chained = Combiner(raw).zero_scale(zero=zeros).reject(gated)
+    fused = Combiner(raw).combine("mean", zero=zeros, rejectors=[gated])
+
+    assert chained.mask_rej[1, 0, 0]
+    np.testing.assert_array_equal(fused, [[10.0]])
+
+
 def test_combiner_combine_accepts_inline_zero_scale_without_mutation():
     arr = np.ones((3, 2, 2), dtype=np.float32) * 10
     arr[1] = 20

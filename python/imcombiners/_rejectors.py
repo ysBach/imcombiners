@@ -117,6 +117,7 @@ class CcdClip(Rejector):
     scales: tuple[float, ...] | None = None
     zeros: tuple[float, ...] | None = None
     grow: float | None = None
+    sigscale: float | None = None
 
     def _sigma_pair(self) -> tuple[float, float]:
         """Return `(lower, upper)` sigma thresholds as floats."""

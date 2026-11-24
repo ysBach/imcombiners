@@ -183,9 +183,11 @@ def _ccdclip_noise_vectors(
     arr: NDArray,
     zeros: NDArray | None,
     scales: NDArray | None,
-    sigscale: float = 0.1,
+    sigscale: float | None = None,
 ) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:
-    """Return IRAF-gated CCDClip noise-model vectors for normalized data."""
+    """Return CCDClip noise-model vectors, IRAF-gated when `sigscale` is set."""
+    if sigscale is not None and (not np.isfinite(sigscale) or sigscale < 0.0):
+        raise ValueError("sigscale must be finite and non-negative")
     n = arr.shape[0]
     scale_values = (
         np.ones(n, dtype=np.float64)
@@ -205,11 +207,15 @@ def _ccdclip_noise_vectors(
             else np.asarray(zeros, dtype=np.float64).reshape(n, -1)[:, 0]
         )
     )
-    if not (
-        np.any(scale_values != scale_values[0])
-        and sigscale != 0.0
-        and np.any(np.abs(scale_values - 1.0) > sigscale)
-    ):
+    if sigscale is None:
+        use_vectors = np.any(scale_values != 1.0) or np.any(zero_values != 0.0)
+    else:
+        use_vectors = (
+            np.any(scale_values != scale_values[0])
+            and sigscale != 0.0
+            and np.any(np.abs(scale_values - 1.0) > sigscale)
+        )
+    if not use_vectors:
         return None, None
     return tuple(scale_values), tuple(zero_values / scale_values)
 
@@ -623,6 +629,7 @@ class Combiner:
                 None
                 if self._ccdclip_scales is None
                 else np.asarray(self._ccdclip_scales),
+                sigscale=applied_rejector.sigscale,
             )
             applied_rejector = replace(applied_rejector, scales=scales, zeros=zeros)
         mask_before = (
@@ -904,7 +911,9 @@ class Combiner:
                 and rejector.scales is None
                 and rejector.zeros is None
             ):
-                scales, zeros = _ccdclip_noise_vectors(arr, z_vec, s_vec)
+                scales, zeros = _ccdclip_noise_vectors(
+                    arr, z_vec, s_vec, sigscale=rejector.sigscale
+                )
                 applied_rejectors[index] = replace(rejector, scales=scales, zeros=zeros)
 
         if len(applied_rejectors) == 1 and weight is None:

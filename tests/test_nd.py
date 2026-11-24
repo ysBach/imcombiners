@@ -69,12 +69,54 @@ def test_ndcombine_ccdclip_uses_iraf_sigscale_gate_for_noise_vectors():
         zeros=zeros,
     )
     np.testing.assert_array_equal(gated[1], expected_gated[0])
+    iraf_open = ndcombine(raw, sigscale=0.1, **kwargs)
+    np.testing.assert_array_equal(iraf_open[1], expected_gated[0])
 
     disabled = ndcombine(raw, sigscale=0.0, **kwargs)
     expected_disabled = kernels.ccdclip(
         normalized, sigma=2.5, maxiters=1, rdnoise=5.0, gain=2.0
     )
     np.testing.assert_array_equal(disabled[1], expected_disabled[0])
+
+
+_CCD_KWARGS = {"reject": "ccdclip", "sigma": 3.0, "maxiters": 1, "rdnoise": 0.0}
+
+
+def test_ndcombine_ccdclip_noise_includes_zero_only_sky_offsets():
+    # Frame 1 sits 15 above the centre 10 at raw level 110: 1.43 true sigma.
+    zeros = np.array([0.0, 100.0, 200.0, 300.0, 400.0])
+    normalized = np.array([10.0, 25.0, 10.0, 10.0, 10.0]).reshape(5, 1, 1)
+    raw = normalized + zeros.reshape(5, 1, 1)
+    expected_mask, *_ = kernels.ccdclip(
+        normalized, sigma=3.0, maxiters=1, scales=np.ones(5), zeros=zeros
+    )
+
+    result = ndcombine(raw, zero=zeros, diagnostics="simple", **_CCD_KWARGS)
+    fused = ndcombine(raw, zero=zeros, **_CCD_KWARGS)
+    gated = ndcombine(raw, zero=zeros, sigscale=0.1, **_CCD_KWARGS)
+
+    np.testing.assert_array_equal(result[1], expected_mask)
+    assert not result[1][1, 0, 0]
+    np.testing.assert_array_equal(fused, [[13.0]])
+    np.testing.assert_array_equal(gated, [[10.0]])
+
+
+def test_ndcombine_ccdclip_noise_divides_by_equal_scales():
+    # Raw level 100 at scale 4 gives sigma 2.5 in normalized units: 4 sigma.
+    scales = np.full(5, 4.0)
+    normalized = np.array([25.0, 25.0, 25.0, 25.0, 35.0]).reshape(5, 1, 1)
+    raw = normalized * scales.reshape(5, 1, 1)
+    expected_mask, *_ = kernels.ccdclip(
+        normalized, sigma=3.0, maxiters=1, scales=scales, zeros=np.zeros(5)
+    )
+    kwargs = {"scale": scales, "scale_to_0th": False, **_CCD_KWARGS}
+
+    result = ndcombine(raw, diagnostics="simple", **kwargs)
+    fused = ndcombine(raw, **kwargs)
+
+    np.testing.assert_array_equal(result[1], expected_mask)
+    assert result[1][4, 0, 0]
+    np.testing.assert_array_equal(fused, [[25.0]])
 
 
 # ---- validate_stack ------------------------------------------------------------
