@@ -625,11 +625,15 @@ class Combiner:
                 else np.asarray(self._ccdclip_scales),
             )
             applied_rejector = replace(applied_rejector, scales=scales, zeros=zeros)
-        mask_before = None if self.mask is None else self.mask.copy()
+        mask_before = (
+            self.mask.copy()
+            if diagnostic_level == "full" and self.mask is not None
+            else None
+        )
         mask_rej, std, low, upp, nit, output_flags = applied_rejector.apply(
             self.arr, mask=self.mask, validate=self._validate
         )
-        mask_rej_before_grow = mask_rej.copy()
+        mask_rej_before_grow = mask_rej
         restored_flags = None
         if diagnostic_level == "full":
             if isinstance(applied_rejector, SigClip):

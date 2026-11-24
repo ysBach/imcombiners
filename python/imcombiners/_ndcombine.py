@@ -699,7 +699,7 @@ def ndcombine(
         else:
             raise ValueError(f"unknown reject method: {reject}")
 
-        sample_mask_rej = None if mask_rej is None else mask_rej.copy()
+        sample_mask_rej = mask_rej
         if grow is not None:
             spatial_mask = mask_rej.reshape(orig_shape)
             if want_diagnostics:
