@@ -81,9 +81,6 @@ OR
 uv pip install -e .
 ```
 
-Source development uses a sibling `../reducers` checkout at version 0.4.x.
-Python requires [`reducers>=0.4.0`][package-reducers].
-
 For Rust crate use:
 
 ```toml
@@ -144,4 +141,3 @@ For an existing environment with documentation dependencies installed, set
 `DOCS_PYTHON`, for example
 `make docs-build DOCS_PYTHON="uv run --active --no-sync --offline python"`.
 
-[package-reducers]: https://github.com/ysbach/reducers
