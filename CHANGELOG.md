@@ -6,6 +6,8 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
 
 ### Changed
 * Declare BSD-3-Clause in the Python and Rust package metadata to match the project license.
+* Require reducers 0.5.0 or later. Its percentiles, used by the Rust
+  `percentiles_axis0`, are exact at whole ranks.
 
 ## [0.1.2] — 2026-11-12
 
