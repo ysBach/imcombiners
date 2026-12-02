@@ -4,12 +4,22 @@ All notable changes to `imcombiners`. This project follows [Semantic Versioning]
 
 For details, examples and migration notes, see [CHANGELOG_FULL.md](https://github.com/ysBach/imcombiners/blob/main/CHANGELOG_FULL.md).
 
-## [Unreleased]
+## [0.1.3] — 2026-12-02
+
+### Breaking
+* CCD clipping in `Combiner` and `ndcombine` always uses the applied zeros and scales in
+  its noise model. Results can change for zero-only offsets and for equal scales. Use
+  `CcdClip(sigscale=0.1)` for IRAF's gate.
+* Growth (`grow`) dilates only the samples that the rejection algorithm removed. Input
+  masks, thresholds and non-finite samples no longer remove valid neighbours.
 
 ### Changed
-* Declare BSD-3-Clause in the Python and Rust package metadata to match the project license.
-* Require reducers 0.5.0 or later. Its percentiles, used by the Rust
-  `percentiles_axis0`, are exact at whole ranks.
+* Require reducers 0.5.0 or later.
+* Declare BSD-3-Clause in the Python and Rust package metadata.
+* `ndcombine` and `Combiner.reject` no longer copy full stack-shaped masks.
+
+### Fixed
+* `ndcombine` with 3 or more spatial axes grows rejections on the original spatial axes.
 
 ## [0.1.2] — 2026-11-12
 

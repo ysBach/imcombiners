@@ -4,12 +4,31 @@ This file keeps every detail. The short summary is in [CHANGELOG.md](CHANGELOG.m
 
 All notable changes to `imcombiners`. This project follows [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.1.3] — 2026-12-02
+
+### Breaking
+* CCD clipping: the IRAF `sigscale` gate dropped the applied zeros `Z_i` and scales `S_i`
+  from the noise model for zero-only offsets and for equal scales. When `Combiner`
+  derives `scales` and `zeros` from its zero and scale steps, it now always passes
+  `(S_i, Z_i / S_i)`. `CcdClip(sigscale=...)` keeps IRAF's gate for parity: with a number
+  (IRAF default `0.1`), they pass only when the scales differ from each other and one
+  scale differs from 1 by more than `sigscale`. `0.0` never passes them. `None` (default)
+  always passes them.
+* Growth dilated the whole rejection mask, so input-masked, threshold-excluded and
+  non-finite samples removed valid neighbours. Growth now dilates only the samples that
+  the rejection algorithm removed, then adds the ungrown mask back (IRAF's rule).
 
 ### Changed
 * Declare BSD-3-Clause in the Python and Rust package metadata to match the project license.
 * Require reducers 0.5.0 or later. Its percentiles, used by the Rust
   `percentiles_axis0`, are exact at whole ranks.
+* `ndcombine` and `Combiner.reject` no longer copy full stack-shaped masks that nothing
+  changes. `Combiner` still copies `self.mask` for full diagnostics.
+
+### Fixed
+* `ndcombine` without diagnostics grew the rejection mask on the flattened `(N, P, 1)`
+  workspace for stacks with 3 or more spatial axes. It now grows once on the original
+  spatial shape, for all four rejection methods.
 
 ## [0.1.2] — 2026-11-12
 

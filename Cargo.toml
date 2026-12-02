@@ -1,6 +1,6 @@
 [package]
 name = "imcombiners"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Rust-backed image stack combine + rejection kernels (IRAF imcombine parity)"
 license = "BSD-3-Clause"
